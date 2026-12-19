@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 load_dotenv()
 
@@ -50,6 +50,8 @@ class Settings(BaseModel):
 
     meta_access_token: str | None = None
     meta_api_version: str = "v23.0"
+    meta_app_secret: str | None = None  # проверка подписи X-Hub-Signature-256 вебхуков Meta
+    meta_verify_token: str | None = None  # для общего вебхука /webhooks/meta (один на приложение)
 
     telegram_bot_token: str | None = None
     telegram_default_chat_id: str | None = None
@@ -89,6 +91,8 @@ def load_settings() -> Settings:
         api_token=_env_str("API_TOKEN"),
         meta_access_token=_env_str("META_ACCESS_TOKEN"),
         meta_api_version=_env_str("META_API_VERSION", "v23.0"),
+        meta_app_secret=_env_str("META_APP_SECRET"),
+        meta_verify_token=_env_str("META_VERIFY_TOKEN"),
         telegram_bot_token=_env_str("TELEGRAM_BOT_TOKEN"),
         telegram_default_chat_id=_env_str("TELEGRAM_DEFAULT_CHAT_ID"),
         google_service_account_file=_env_str("GOOGLE_SERVICE_ACCOUNT_FILE"),
@@ -148,6 +152,14 @@ class Project(BaseModel):
     sheet_tab_name: str = "РНП"
 
     telegram_chat_id: str | None = None
+
+    # ---- приём лидов (app/webhooks.py)
+    leads_sheet_tab_name: str = "Лиды"
+    webhook_secret: str | None = None  # секрет для POST /webhooks/lead/{project_id}
+    meta_verify_token: str | None = None  # verify token вебхука Meta Lead Ads для проекта
+    meta_page_id: str | None = None  # ID страницы — для общего вебхука /webhooks/meta
+    meta_page_access_token: str | None = None  # токен для чтения лидов (иначе META_ACCESS_TOKEN)
+
     alert_rules: AlertRules = Field(default_factory=AlertRules)
 
     # только для MOCK_MODE: healthy | high_cpl | problems
@@ -161,10 +173,16 @@ class Project(BaseModel):
         v = str(v).strip()
         return v[4:] if v.startswith("act_") else v
 
-    @field_validator("telegram_chat_id", "crm_company_id", mode="before")
+    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", mode="before")
     @classmethod
     def _to_str(cls, v: Any) -> Any:
         return None if v is None else str(v)
+
+    @model_validator(mode="after")
+    def _leads_tab_differs(self) -> "Project":
+        if self.leads_sheet_tab_name.strip().lower() == self.sheet_tab_name.strip().lower():
+            raise ValueError("leads_sheet_tab_name должен отличаться от sheet_tab_name (лист РНП)")
+        return self
 
     def meta_token(self, settings: Settings) -> str | None:
         return self.meta_access_token or settings.meta_access_token

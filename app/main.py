@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -18,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from app import alerts, reporter, rnp
 from app.config import Settings, load_projects, load_settings, select_projects
 from app.storage import Storage
+from app.webhooks import router as webhooks_router
 
 log = logging.getLogger("cool_traffic")
 
@@ -32,6 +34,17 @@ def last_fire_time(trigger: CronTrigger, now: datetime, lookback_days: int = 8) 
         last = t
         t = trigger.get_next_fire_time(t, t + timedelta(seconds=1))
     return last
+
+
+class RedactSecretsFilter(logging.Filter):
+    """Убирает ?secret=… и hub.verify_token=… из access-лога uvicorn (вебхуки сайтов передают секрет в URL)."""
+
+    _pattern = re.compile(r"((?:secret|hub\.verify_token|access_token)=)[^&\s]+", re.IGNORECASE)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._pattern.sub(r"\1***", a) if isinstance(a, str) else a for a in record.args)
+        return True
 
 
 class JobBusy(Exception):
@@ -129,6 +142,7 @@ async def lifespan(app: FastAPI):
     logging.basicConfig(level=settings.log_level.upper(), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)  # httpx логирует URL с access_token
     logging.getLogger("apscheduler").setLevel(logging.WARNING)
+    logging.getLogger("uvicorn.access").addFilter(RedactSecretsFilter())
 
     load_projects(settings)  # валидация конфига на старте: падаем сразу, а не в 8 утра
     runtime = Runtime(settings)
@@ -144,7 +158,9 @@ async def lifespan(app: FastAPI):
         await runtime.close()
 
 
-app = FastAPI(title="Cool Traffic MVP — РНП + Алерты + Автоотчёты", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="Cool Traffic MVP — РНП + Алерты + Автоотчёты + Лиды", version="0.2.0", lifespan=lifespan)
+# Вебхуки лидов не требуют X-API-Key (их вызывают сайты и Meta): защита — webhook_secret / подпись Meta
+app.include_router(webhooks_router)
 
 
 def get_runtime() -> Runtime:

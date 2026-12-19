@@ -40,6 +40,22 @@ RNP_COLUMNS: list[tuple[str, str]] = [
     ("updated_at", "Обновлено"),
 ]
 FIELD_BY_HEADER = {h.strip().lower(): k for k, h in RNP_COLUMNS}
+
+# Лист «Лиды» (отдельная вкладка; лист РНП модуль лидов не трогает)
+LEAD_COLUMNS: list[tuple[str, str]] = [
+    ("created_at", "Дата/время"),
+    ("name", "Имя"),
+    ("phone", "Телефон"),
+    ("source", "Источник"),
+    ("utm_source", "UTM Source"),
+    ("utm_medium", "UTM Medium"),
+    ("utm_campaign", "UTM Campaign"),
+    ("utm_content", "UTM Content"),
+    ("utm_term", "UTM Term"),
+    ("fbclid", "fbclid"),
+    ("comment", "Комментарий"),
+    ("external_id", "External ID"),
+]
 NUMERIC_FIELDS = {k for k, _ in RNP_COLUMNS} - {"date", "updated_at"}
 
 
@@ -121,8 +137,9 @@ def build_rnp_row(day: date, meta, crm, status, now: datetime) -> dict[str, Any]
 class SheetBackend(Protocol):
     def get_values(self) -> list[list[Any]]: ...
 
-    def write_cells(self, cells: list[tuple[int, int, Any]]) -> None:
-        """cells: (row, col, value), нумерация с 1."""
+    def write_cells(self, cells: list[tuple[int, int, Any]], raw: bool = False) -> None:
+        """cells: (row, col, value), нумерация с 1. raw=True — значения пишутся как есть, без разбора
+        (обязательно для данных из интернета: «=…» не станет формулой, «+7…» не станет числом)."""
         ...
 
 
@@ -147,7 +164,7 @@ class MockSheetBackend:
     def get_values(self) -> list[list[Any]]:
         return self._load()
 
-    def write_cells(self, cells: list[tuple[int, int, Any]]) -> None:
+    def write_cells(self, cells: list[tuple[int, int, Any]], raw: bool = False) -> None:
         rows = self._load()
         for r, c, v in cells:
             while len(rows) < r:
@@ -191,7 +208,7 @@ class GoogleSheetBackend:
             date_time_render_option="SERIAL_NUMBER",
         )
 
-    def write_cells(self, cells: list[tuple[int, int, Any]]) -> None:
+    def write_cells(self, cells: list[tuple[int, int, Any]], raw: bool = False) -> None:
         if not cells:
             return
         max_row = max(r for r, _, _ in cells)
@@ -201,36 +218,44 @@ class GoogleSheetBackend:
         if max_col > self.ws.col_count:
             self.ws.add_cols(max_col - self.ws.col_count)
         data = [{"range": f"{col_letter(c)}{r}", "values": [[v]]} for r, c, v in cells]
-        self.ws.batch_update(data, value_input_option="USER_ENTERED")
+        self.ws.batch_update(data, value_input_option="RAW" if raw else "USER_ENTERED")
 
 
-async def open_rnp_sheet(settings: Settings, project: Project) -> SheetBackend:
+async def open_sheet(settings: Settings, project: Project, tab: str, seed_rnp: bool = False) -> SheetBackend:
+    """Открывает вкладку таблицы проекта (в MOCK_MODE — локальный JSON)."""
     if settings.mock_mode:
-        safe_tab = re.sub(r"[^\w-]+", "_", project.sheet_tab_name)
+        safe_tab = re.sub(r"[^\w-]+", "_", tab)
         backend = MockSheetBackend(Path(settings.mock_data_dir) / "sheets" / f"{project.project_id}__{safe_tab}.json")
-        if backend.is_new:
+        if backend.is_new and seed_rnp:
             from app.mock_data import seed_mock_sheet
 
             seed_mock_sheet(backend, project, settings)
         return backend
     if not project.google_sheet_id:
         raise ValueError("не задан google_sheet_id")
-    return await asyncio.to_thread(GoogleSheetBackend, settings, project.google_sheet_id, project.sheet_tab_name)
+    return await asyncio.to_thread(GoogleSheetBackend, settings, project.google_sheet_id, tab)
+
+
+async def open_rnp_sheet(settings: Settings, project: Project) -> SheetBackend:
+    return await open_sheet(settings, project, project.sheet_tab_name, seed_rnp=True)
 
 
 # ------------------------------------------------------------------ upsert / read
 
-def _header_map(values: list[list[Any]]) -> tuple[dict[str, int], list[tuple[int, int, Any]]]:
+def _header_map(
+    values: list[list[Any]], columns: list[tuple[str, str]] = RNP_COLUMNS
+) -> tuple[dict[str, int], list[tuple[int, int, Any]]]:
     """Возвращает {field: col} и ячейки заголовков, которые нужно дописать."""
+    by_header = {h.strip().lower(): k for k, h in columns}
     header = values[0] if values else []
     mapping: dict[str, int] = {}
     for idx, cell in enumerate(header, start=1):
-        key = FIELD_BY_HEADER.get(str(cell).strip().lower())
+        key = by_header.get(str(cell).strip().lower())
         if key and key not in mapping:
             mapping[key] = idx
     last_used = max((i for i, c in enumerate(header, start=1) if str(c).strip()), default=0)
     new_cells = []
-    for key, title in RNP_COLUMNS:
+    for key, title in columns:
         if key not in mapping:
             last_used += 1
             mapping[key] = last_used
@@ -318,3 +343,25 @@ def read_rnp_rows(backend: SheetBackend) -> dict[date, dict[str, Any]]:
             item[key] = parse_number(r[col - 1]) if len(r) >= col else None
         result[d] = item
     return result
+
+
+def append_lead_row(backend: SheetBackend, lead: dict[str, Any]) -> int:
+    """Дописывает лид в первую строку ниже последней заполненной (по нашим колонкам).
+
+    Пишется в режиме RAW: данные приходят из интернета, поэтому «=HYPERLINK(…)» останется текстом,
+    а «+7 999…» не превратится в число. Вызывать под блокировкой: чтение и запись не атомарны.
+    Возвращает номер строки.
+    """
+    values = backend.get_values()
+    mapping, cells = _header_map(values, LEAD_COLUMNS)
+    our_cols = [mapping[k] for k, _ in LEAD_COLUMNS]
+    last = 1
+    for r_idx, r in enumerate(values[1:], start=2):
+        if any(str(_cell(r, c)).strip() for c in our_cols):
+            last = r_idx
+    target = last + 1
+    for key, _ in LEAD_COLUMNS:
+        value = lead.get(key)
+        cells.append((target, mapping[key], "" if value is None else str(value)))
+    backend.write_cells(cells, raw=True)
+    return target

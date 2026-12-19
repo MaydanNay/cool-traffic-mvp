@@ -1,0 +1,425 @@
+"""Приём лидов (замена Albato / ApiX-Drive): сайты, Tilda, квизы и Meta Lead Ads →
+лист «Лиды» в Google Sheets + карточка лида в Telegram.
+
+Порядок обработки одного лида:
+1. external_id резервируется в state.db (processed_leads, UNIQUE) — если уже есть, это дубль:
+   ответ {"status": "duplicate"}, без записи в таблицу и без сообщения;
+2. строка дописывается в лист «Лиды» (RAW, под блокировкой проекта);
+   если запись не удалась — резерв снимается и отдаётся 500, чтобы отправитель повторил доставку;
+3. карточка лида уходит в Telegram (сбой Telegram лид не теряет — он уже в таблице).
+
+Лист РНП модуль не читает и не пишет.
+"""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import re
+from collections import defaultdict
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable
+from urllib.parse import parse_qsl
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, PlainTextResponse
+
+from app.collectors.meta import MetaClient
+from app.config import Project, Settings, load_projects, select_projects
+from app.notifier import send_message
+from app.sheets import append_lead_row, open_sheet
+
+log = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+MAX_BODY_BYTES = 64 * 1024
+FIELD_LIMIT = 300
+COMMENT_LIMIT = 3000
+
+# Поля входящей заявки → наши поля (ключи сравниваются без учёта регистра)
+ALIASES: dict[str, tuple[str, ...]] = {
+    "external_id": ("external_id", "tranid", "lead_id", "request_id"),
+    "name": ("name", "имя", "fio", "фио", "full_name", "client_name", "first_name"),
+    "phone": ("phone", "телефон", "tel", "phone_number", "mobile"),
+    "source": ("source", "источник", "formname", "form_name"),
+    "utm_source": ("utm_source",),
+    "utm_medium": ("utm_medium",),
+    "utm_campaign": ("utm_campaign",),
+    "utm_content": ("utm_content",),
+    "utm_term": ("utm_term",),
+    "fbclid": ("fbclid",),
+    "comment": ("comment", "комментарий", "message", "сообщение", "text"),
+}
+# Служебные поля, которые не нужно переносить в комментарий
+TECH_KEYS = {"secret", "test", "formid", "cookies", "api_key", "apikey"}
+
+
+@dataclass
+class Lead:
+    external_id: str
+    created_at: datetime
+    name: str = ""
+    phone: str = ""
+    source: str = ""
+    utm_source: str = ""
+    utm_medium: str = ""
+    utm_campaign: str = ""
+    utm_content: str = ""
+    utm_term: str = ""
+    fbclid: str = ""
+    comment: str = ""
+
+    def to_row(self, settings: Settings) -> dict[str, Any]:
+        row = asdict(self)
+        row["created_at"] = self.created_at.astimezone(settings.tz).strftime("%Y-%m-%d %H:%M:%S")
+        return row
+
+
+# ------------------------------------------------------------------ helpers
+
+def _rt(request: Request):
+    return request.app.state.runtime
+
+
+def _project(settings: Settings, project_id: str) -> Project:
+    try:
+        return select_projects(settings, project_id)[0]
+    except KeyError:
+        raise HTTPException(status_code=404, detail="Проект не найден или выключен")
+
+
+def _clip(value: Any, limit: int = FIELD_LIMIT) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (dict, list)):
+        value = json.dumps(value, ensure_ascii=False)
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(value)).strip()
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def normalize_phone(raw: str) -> tuple[str, str]:
+    """('+7 (999) 123-45-67') → ('+79991234567', '79991234567'). Возвращает (для показа, цифры)."""
+    digits = re.sub(r"\D", "", raw or "")
+    if not digits:
+        return _clip(raw), ""
+    return ("+" + digits if raw.strip().startswith("+") else digits), digits
+
+
+async def _read_body(request: Request) -> bytes:
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Слишком большой запрос")
+    body = await request.body()
+    if len(body) > MAX_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Слишком большой запрос")
+    return body
+
+
+def _parse_payload(body: bytes, content_type: str) -> dict[str, Any]:
+    """JSON (квизы, свой сайт) или application/x-www-form-urlencoded (Tilda и большинство конструкторов)."""
+    if "multipart/form-data" in content_type:
+        raise HTTPException(status_code=415, detail="multipart не поддерживается: шлите JSON или urlencoded")
+    text = body.decode("utf-8", errors="replace").strip()
+    if "json" in content_type or text.startswith("{"):
+        try:
+            data = json.loads(text or "{}")
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Некорректный JSON")
+    else:
+        data = dict(parse_qsl(text, keep_blank_values=True))
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=422, detail="Ожидается JSON-объект")
+    return data
+
+
+def _check_secret(project: Project, request: Request, payload: dict[str, Any]) -> None:
+    if not project.webhook_secret:
+        return
+    provided = (
+        request.headers.get("x-webhook-secret")
+        or request.query_params.get("secret")
+        or str(payload.get("secret") or "")
+    )
+    if not hmac.compare_digest(provided.encode(), project.webhook_secret.encode()):
+        raise HTTPException(status_code=403, detail="Неверный webhook secret")
+
+
+def build_site_lead(payload: dict[str, Any], settings: Settings, now: datetime | None = None) -> Lead:
+    now = now or datetime.now(timezone.utc)
+    lower = {str(k).strip().lower(): v for k, v in payload.items()}
+    used: set[str] = set()
+
+    def pick(field: str) -> str:
+        for alias in ALIASES[field]:
+            if alias in lower and _clip(lower[alias]):
+                used.add(alias)
+                return _clip(lower[alias])
+        return ""
+
+    values = {f: pick(f) for f in ALIASES}
+    phone, digits = normalize_phone(values["phone"])
+    if not values["name"] and not digits:
+        raise HTTPException(status_code=422, detail="Нужен хотя бы phone или name")
+
+    # Остальные поля формы/квиза (ответы на вопросы, email и т.п.) — в комментарий
+    extras = [
+        f"{k}: {_clip(v, 500)}" for k, v in payload.items()
+        if str(k).strip().lower() not in used and str(k).strip().lower() not in TECH_KEYS and _clip(v)
+    ]
+    comment = "\n".join(filter(None, [values["comment"], *extras]))
+
+    external_id = values["external_id"]
+    if not external_id:
+        # Нет ID от отправителя: один и тот же телефон в пределах суток (по TZ сервиса) = дубль
+        bucket = now.astimezone(settings.tz).date().isoformat()
+        key = digits or values["name"].lower()
+        external_id = "auto-" + hashlib.sha256(f"{key}|{bucket}".encode()).hexdigest()[:16]
+
+    return Lead(
+        external_id=_clip(external_id, 200),
+        created_at=now,
+        name=values["name"],
+        phone=phone,
+        source=values["source"] or "Сайт",
+        utm_source=values["utm_source"],
+        utm_medium=values["utm_medium"],
+        utm_campaign=values["utm_campaign"],
+        utm_content=values["utm_content"],
+        utm_term=values["utm_term"],
+        fbclid=values["fbclid"],
+        comment=_clip(comment, COMMENT_LIMIT),
+    )
+
+
+def _parse_meta_time(value: Any) -> datetime:
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
+        return datetime.fromtimestamp(int(value), tz=timezone.utc)
+    if isinstance(value, str):
+        for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"):
+            try:
+                return datetime.strptime(value, fmt)
+            except ValueError:
+                continue
+    return datetime.now(timezone.utc)
+
+
+def build_meta_lead(data: dict[str, Any], leadgen_id: str) -> Lead:
+    """Лид Meta (ответ Graph API или тестовый JSON в MOCK_MODE) → Lead."""
+    fields: dict[str, str] = {}
+    for f in data.get("field_data") or []:
+        name = str(f.get("name", "")).strip().lower()
+        vals = f.get("values") or []
+        fields[name] = ", ".join(str(v) for v in vals) if isinstance(vals, list) else str(vals)
+
+    name = fields.pop("full_name", "") or " ".join(
+        filter(None, [fields.pop("first_name", ""), fields.pop("last_name", "")])
+    )
+    phone, _ = normalize_phone(fields.pop("phone_number", "") or fields.pop("phone", ""))
+    extras = [f"{k}: {_clip(v, 500)}" for k, v in fields.items() if _clip(v)]
+    if data.get("is_organic"):
+        extras.append("органический лид (не с рекламы)")
+    form = data.get("form_name") or data.get("form_id")
+
+    return Lead(
+        external_id=f"meta:{leadgen_id}",
+        created_at=_parse_meta_time(data.get("created_time")),
+        name=_clip(name),
+        phone=phone,
+        source="Meta Lead Ads" + (f" · форма {form}" if form else ""),
+        utm_source="facebook",
+        utm_medium="lead_ads",
+        utm_campaign=_clip(data.get("campaign_name")),
+        utm_content=_clip(data.get("ad_name")),
+        utm_term=_clip(data.get("adset_name")),
+        comment=_clip("\n".join(extras), COMMENT_LIMIT),
+    )
+
+
+def lead_card(project: Project, lead: Lead) -> str:
+    lines = [f"🔔 Новый лид · {project.name}", f"👤 {lead.name or '—'}", f"📞 {lead.phone or '—'}",
+             f"📍 {lead.source or '—'}"]
+    utm = " / ".join(filter(None, [lead.utm_source, lead.utm_medium]))
+    campaign = " · ".join(filter(None, [lead.utm_campaign, lead.utm_content]))
+    if utm or campaign:
+        lines.append("🏷 " + " · ".join(filter(None, [utm, campaign])))
+    if lead.comment:
+        lines.append("💬 " + _clip(lead.comment, 500))
+    return "\n".join(lines)
+
+
+# ------------------------------------------------------------------ обработка
+
+_sheet_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+async def process_lead(
+    rt, project: Project, external_id: str, get_lead: Callable[[], Awaitable[Lead]]
+) -> dict[str, Any]:
+    settings, storage = rt.settings, rt.storage
+    pid = project.project_id
+
+    if settings.dry_run and not settings.mock_mode:
+        lead = await get_lead()
+        status = await send_message(settings, storage, rt.http, project.chat_id(settings),
+                                    lead_card(project, lead), "lead", pid)
+        return {"status": "dry_run", "external_id": external_id, "telegram": status, "lead": lead.to_row(settings)}
+
+    if not storage.claim_lead(pid, external_id):
+        log.info("Лид %s/%s — дубль, пропускаю", pid, external_id)
+        return {"status": "duplicate", "external_id": external_id}
+
+    try:
+        lead = await get_lead()
+        backend = await open_sheet(settings, project, project.leads_sheet_tab_name)
+        async with _sheet_locks[pid]:  # чтение «последней строки» + запись должны быть атомарны
+            row = await asyncio.to_thread(append_lead_row, backend, lead.to_row(settings))
+    except BaseException:
+        storage.release_lead(pid, external_id)
+        raise
+
+    try:
+        telegram = await send_message(settings, storage, rt.http, project.chat_id(settings),
+                                      lead_card(project, lead), "lead", pid)
+    except Exception as e:  # лид уже в таблице — не роняем вебхук из-за Telegram
+        log.error("Лид %s/%s записан, но Telegram не отправлен: %s", pid, external_id, e)
+        telegram = "failed"
+    log.info("Лид %s/%s записан в «%s», строка %s", pid, external_id, project.leads_sheet_tab_name, row)
+    return {"status": "ok", "external_id": external_id, "row": row, "telegram": telegram}
+
+
+def _error(e: Exception) -> JSONResponse:
+    log.exception("Ошибка обработки лида")
+    return JSONResponse({"status": "error", "detail": f"{type(e).__name__}: {e}"}, status_code=500)
+
+
+# ------------------------------------------------------------------ сайт / Tilda / квизы
+
+@router.post("/lead/{project_id}")
+async def receive_lead(project_id: str, request: Request):
+    """Универсальный приёмник заявки: JSON или form-urlencoded."""
+    rt = _rt(request)
+    project = _project(rt.settings, project_id)
+    payload = _parse_payload(await _read_body(request), request.headers.get("content-type", ""))
+    _check_secret(project, request, payload)
+
+    if {str(k).lower() for k in payload} <= {"test", "secret"} and payload:
+        return {"status": "test_ok"}  # Tilda шлёт test=test при подключении вебхука
+
+    lead = build_site_lead(payload, rt.settings)
+
+    async def get_lead() -> Lead:
+        return lead
+
+    try:
+        return await process_lead(rt, project, lead.external_id, get_lead)
+    except Exception as e:
+        return _error(e)
+
+
+# ------------------------------------------------------------------ Meta Lead Ads
+
+def _verify_challenge(request: Request, expected: str | None) -> PlainTextResponse:
+    q = request.query_params
+    token = q.get("hub.verify_token") or ""
+    if (
+        expected
+        and q.get("hub.mode") == "subscribe"
+        and hmac.compare_digest(token.encode(), expected.encode())
+    ):
+        return PlainTextResponse(q.get("hub.challenge") or "")
+    raise HTTPException(status_code=403, detail="Верификация не пройдена")
+
+
+def _verify_signature(settings: Settings, request: Request, body: bytes) -> None:
+    """X-Hub-Signature-256 = HMAC-SHA256(App Secret, тело). Проверяется, если задан META_APP_SECRET."""
+    if not settings.meta_app_secret:
+        return
+    header = request.headers.get("x-hub-signature-256", "")
+    expected = "sha256=" + hmac.new(settings.meta_app_secret.encode(), body, hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(header.encode(), expected.encode()):
+        raise HTTPException(status_code=403, detail="Неверная подпись X-Hub-Signature-256")
+
+
+def _meta_items(payload: dict[str, Any], mock: bool) -> list[tuple[str | None, dict[str, Any]]]:
+    """[(page_id, value)] для всех событий leadgen. В MOCK_MODE принимается и «голый» лид с field_data."""
+    items = []
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            if change.get("field") == "leadgen" and isinstance(change.get("value"), dict):
+                value = change["value"]
+                items.append((str(value.get("page_id") or entry.get("id") or "") or None, value))
+    if not items and mock and "field_data" in payload:
+        items.append((str(payload.get("page_id") or "") or None, payload))
+    return items
+
+
+async def _handle_meta(rt, payload: dict[str, Any], resolve: Callable[[str | None], Project | None]) -> JSONResponse:
+    settings = rt.settings
+    results, failed = [], False
+    for page_id, value in _meta_items(payload, settings.mock_mode):
+        project = resolve(page_id)
+        if project is None:
+            results.append({"status": "skipped", "reason": f"нет проекта для page_id={page_id}"})
+            continue
+        leadgen_id = str(value.get("leadgen_id") or value.get("id") or "")
+        if not leadgen_id:
+            if not settings.mock_mode:
+                results.append({"status": "skipped", "reason": "нет leadgen_id"})
+                continue
+            leadgen_id = "mock-" + hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:12]
+
+        async def get_lead(project=project, value=value, leadgen_id=leadgen_id) -> Lead:
+            if settings.mock_mode:
+                return build_meta_lead(value, leadgen_id)  # тестовый JSON без запроса к Graph API
+            token = project.meta_page_access_token or project.meta_token(settings)
+            if not token:
+                raise ValueError("нет токена для чтения лидов (meta_page_access_token / META_ACCESS_TOKEN)")
+            data = await MetaClient(token, settings.meta_api_version, rt.http).fetch_lead(leadgen_id)
+            return build_meta_lead(data, leadgen_id)
+
+        try:
+            res = await process_lead(rt, project, f"meta:{leadgen_id}", get_lead)
+        except Exception as e:
+            log.exception("Лид Meta %s не обработан", leadgen_id)
+            failed = True
+            res = {"status": "error", "external_id": f"meta:{leadgen_id}", "detail": f"{type(e).__name__}: {e}"}
+        results.append({"project_id": project.project_id, **res})
+    # 500 → Meta повторит доставку; уже записанные лиды при повторе станут duplicate
+    return JSONResponse({"status": "error" if failed else "ok", "results": results}, status_code=500 if failed else 200)
+
+
+@router.get("/meta/{project_id}")
+async def meta_verify(project_id: str, request: Request):
+    project = _project(_rt(request).settings, project_id)
+    return _verify_challenge(request, project.meta_verify_token)
+
+
+@router.post("/meta/{project_id}")
+async def meta_receive(project_id: str, request: Request):
+    rt = _rt(request)
+    project = _project(rt.settings, project_id)
+    body = await _read_body(request)
+    _verify_signature(rt.settings, request, body)
+    payload = _parse_payload(body, "application/json")
+    return await _handle_meta(rt, payload, lambda page_id: project)
+
+
+# Общий вебхук на всё приложение Meta: у приложения один Callback URL на объект page,
+# поэтому для агентства удобнее один адрес, а проект определяется по page_id (поле meta_page_id).
+@router.get("/meta")
+async def meta_verify_shared(request: Request):
+    return _verify_challenge(request, _rt(request).settings.meta_verify_token)
+
+
+@router.post("/meta")
+async def meta_receive_shared(request: Request):
+    rt = _rt(request)
+    body = await _read_body(request)
+    _verify_signature(rt.settings, request, body)
+    payload = _parse_payload(body, "application/json")
+    by_page = {p.meta_page_id: p for p in load_projects(rt.settings) if p.meta_page_id}
+    return await _handle_meta(rt, payload, lambda page_id: by_page.get(page_id or ""))

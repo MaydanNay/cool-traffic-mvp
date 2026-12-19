@@ -151,7 +151,7 @@
     <div class="card">
       <div class="controls" style="justify-content:space-between;margin-bottom:12px">
         <h2 style="margin:0">Сообщения в Telegram</h2>
-        <select id="outbox-kind"><option value="">Все</option><option value="alert">Алерты</option><option value="report">Отчёты</option></select>
+        <select id="outbox-kind"><option value="">Все</option><option value="alert">Алерты</option><option value="report">Отчёты</option><option value="lead">Лиды</option></select>
       </div>
       <div id="outbox"></div>
     </div>
@@ -318,7 +318,7 @@
       if (!items.length) box.append(h("div", { class: "muted" }, "Сообщений пока нет"));
       for (const m of items) {
         box.append(h("div", { class: "msg" },
-          h("div", { class: "meta" }, pill(m.kind === "alert" ? "warning" : "running", m.kind === "alert" ? "алерт" : "отчёт"),
+          h("div", { class: "meta" }, pill({ alert: "warning", lead: "ok" }[m.kind] || "running", { alert: "алерт", lead: "лид" }[m.kind] || "отчёт"),
             pill(m.status, DELIVERY[m.status] || m.status), h("span", {}, projectName(m.project_id)),
             h("span", {}, "→ чат " + (m.chat_id || "—")), h("span", {}, "· " + fmtTime(m.created_at))),
           h("pre", {}, m.text)));
