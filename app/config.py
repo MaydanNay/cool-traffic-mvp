@@ -161,7 +161,8 @@ class Project(BaseModel):
     # Порядок важен: берётся ПЕРВЫЙ найденный тип (типы Meta пересекаются, суммировать нельзя)
     lead_action_types: list[str] = Field(default_factory=lambda: list(DEFAULT_LEAD_ACTION_TYPES))
 
-    crm_type: Literal["altegio", "amocrm", "mock", "none"] = "mock"
+    # По умолчанию none: проект без crm_type не должен получать фейковые цифры в боевом режиме
+    crm_type: Literal["altegio", "amocrm", "mock", "none"] = "none"
     crm_api_key: str | None = None  # Altegio: partner token; amoCRM: long-lived token
     crm_user_token: str | None = None  # Altegio: user token
     crm_company_id: str | None = None  # Altegio: ID филиала

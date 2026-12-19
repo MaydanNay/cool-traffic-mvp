@@ -30,10 +30,14 @@ class CrmError(Exception):
 async def fetch_crm_daily(
     project: Project, day: date, settings: Settings, http: httpx.AsyncClient
 ) -> CrmDaily | None:
-    if settings.mock_mode or project.crm_type == "mock":
+    if settings.mock_mode:
         from app.mock_data import mock_crm_daily
 
         return mock_crm_daily(project, day)
+    if project.crm_type == "mock":
+        # Фейковые продажи/выручка в настоящей таблице клиента недопустимы: CRM-ячейки не трогаем,
+        # а sync_rnp покажет предупреждение.
+        raise CrmError("crm_type: mock работает только при MOCK_MODE=true — укажите altegio, amocrm или none")
     if project.crm_type == "none":
         return None
     if project.crm_type == "altegio":

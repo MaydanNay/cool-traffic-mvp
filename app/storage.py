@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -65,30 +66,33 @@ class Storage:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.path = path
         self._lock = threading.Lock()
-        with self._conn() as c:
-            c.execute("PRAGMA journal_mode=WAL")
-            c.executescript(SCHEMA)
+        with closing(self._conn()) as conn, conn:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(SCHEMA)
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
         return conn
 
-    def _exec(self, sql: str, params: tuple = ()) -> sqlite3.Cursor:
-        with self._lock, self._conn() as c:
-            return c.execute(sql, params)
+    # closing(): соединение закрывается сразу (with conn только коммитит), conn: — commit/rollback
+    def _exec(self, sql: str, params: tuple = ()) -> tuple[int | None, int]:
+        """Возвращает (lastrowid, rowcount)."""
+        with self._lock, closing(self._conn()) as conn, conn:
+            cur = conn.execute(sql, params)
+            return cur.lastrowid, cur.rowcount
 
     def _query(self, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
-        with self._lock, self._conn() as c:
-            return c.execute(sql, params).fetchall()
+        with self._lock, closing(self._conn()) as conn, conn:
+            return conn.execute(sql, params).fetchall()
 
     # ------------------------------------------------------------ runs
     def start_run(self, job: str, trigger: str) -> int:
-        cur = self._exec(
+        rowid, _ = self._exec(
             "INSERT INTO runs(job, trigger, started_at, status) VALUES (?,?,?, 'running')",
             (job, trigger, _iso(utcnow())),
         )
-        return int(cur.lastrowid)
+        return int(rowid)
 
     def finish_run(self, run_id: int, status: str, summary: Any) -> None:
         self._exec(
@@ -173,11 +177,11 @@ class Storage:
     def claim_lead(self, project_id: str, external_id: str) -> bool:
         """Атомарно резервирует лид. False — такой external_id уже обработан (дубль).
         UNIQUE + INSERT OR IGNORE защищает и от двух одновременных одинаковых вебхуков."""
-        cur = self._exec(
+        _, rowcount = self._exec(
             "INSERT OR IGNORE INTO processed_leads(project_id, external_id, created_at) VALUES (?,?,?)",
             (project_id, external_id, _iso(utcnow())),
         )
-        return cur.rowcount == 1
+        return rowcount == 1
 
     def release_lead(self, project_id: str, external_id: str) -> None:
         """Снимает резерв, если лид не удалось записать — повторная доставка обработает его заново."""

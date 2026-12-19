@@ -36,6 +36,9 @@ async def sync_project(project: Project, days: list[date], settings: Settings, h
         warnings.append(f"статусы кабинета недоступны: {e}")
 
     now = datetime.now(settings.tz)
+    # Снимок статусов — только для свежего дня: ручной пересинк старой даты не должен писать в неё
+    # сегодняшнее число кампаний/отклонённых объявлений.
+    snapshot_day = days[-1] if days[-1] >= now.date() - timedelta(days=1) else None
     rows = []
     for day in days:
         try:
@@ -43,7 +46,7 @@ async def sync_project(project: Project, days: list[date], settings: Settings, h
         except Exception as e:  # CRM упала — пишем данные Meta, CRM-ячейки не трогаем
             crm = None
             warnings.append(f"CRM за {day}: {e}")
-        rows.append(build_rnp_row(day, meta_by_day[day], crm, status if day == days[-1] else None, now))
+        rows.append(build_rnp_row(day, meta_by_day[day], crm, status if day == snapshot_day else None, now))
 
     if settings.dry_run and not settings.mock_mode:
         log.info("[DRY_RUN] %s: строки РНП не записаны: %s", project.project_id, rows)
