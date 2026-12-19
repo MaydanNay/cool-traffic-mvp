@@ -291,6 +291,13 @@ async def process_lead(
     return {"status": "ok", "external_id": external_id, "row": row, "telegram": telegram}
 
 
+def _disabled(project: Project) -> dict[str, Any]:
+    """features.leads_webhook = false: ничего не пишем и не шлём, отвечаем 200 —
+    иначе Tilda / Meta будут бесконечно повторять доставку."""
+    log.info("Лид для %s skipped (feature disabled: leads_webhook)", project.project_id)
+    return {"status": "disabled", "project_id": project.project_id}
+
+
 def _error(e: Exception) -> JSONResponse:
     log.exception("Ошибка обработки лида")
     return JSONResponse({"status": "error", "detail": f"{type(e).__name__}: {e}"}, status_code=500)
@@ -305,6 +312,8 @@ async def receive_lead(project_id: str, request: Request):
     project = _project(rt.settings, project_id)
     payload = _parse_payload(await _read_body(request), request.headers.get("content-type", ""))
     _check_secret(project, request, payload)
+    if not project.features.leads_webhook:
+        return _disabled(project)
 
     if {str(k).lower() for k in payload} <= {"test", "secret"} and payload:
         return {"status": "test_ok"}  # Tilda шлёт test=test при подключении вебхука
@@ -365,6 +374,9 @@ async def _handle_meta(rt, payload: dict[str, Any], resolve: Callable[[str | Non
         if project is None:
             results.append({"status": "skipped", "reason": f"нет проекта для page_id={page_id}"})
             continue
+        if not project.features.leads_webhook:
+            results.append(_disabled(project))
+            continue
         leadgen_id = str(value.get("leadgen_id") or value.get("id") or "")
         if not leadgen_id:
             if not settings.mock_mode:
@@ -404,6 +416,8 @@ async def meta_receive(project_id: str, request: Request):
     project = _project(rt.settings, project_id)
     body = await _read_body(request)
     _verify_signature(rt.settings, request, body)
+    if not project.features.leads_webhook:
+        return _disabled(project)
     payload = _parse_payload(body, "application/json")
     return await _handle_meta(rt, payload, lambda page_id: project)
 

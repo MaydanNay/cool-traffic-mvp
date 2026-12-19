@@ -160,7 +160,7 @@
   <section class="card">
     <h2>Проекты</h2>
     <div class="scroll"><table id="projects-table">
-      <thead><tr><th>Проект</th><th>Meta</th><th>CRM</th><th>Таблица</th><th>Telegram</th>
+      <thead><tr><th>Проект</th><th>Модули</th><th>Meta</th><th>CRM</th><th>Таблица</th><th>Telegram</th>
         <th class="num">Макс. CPL</th><th class="num">Мин. расход</th><th class="num">Нет лидов, ч</th><th>Бюджет</th></tr></thead>
       <tbody></tbody>
     </table></div>
@@ -170,6 +170,14 @@
 <script>
 (() => {
   const JOBS = { rnp: "РНП", alerts: "Алерты", report: "Отчёт" };
+  // только для наглядности: включение/выключение — в projects.yaml (features)
+  const FEATURES = [["rnp", "РНП"], ["alerts", "Алерты"], ["weekly_report", "Отчёты"], ["leads_webhook", "Лиды"]];
+  function featurePills(f) {
+    f = f || {};
+    return h("div", { class: "chips" }, FEATURES.map(([key, label]) => f[key] === false
+      ? h("span", { class: "pill muted-pill", title: "Модуль выключен в projects.yaml", style: "text-decoration:line-through" }, label)
+      : h("span", { class: "pill ok", title: "Модуль включён" }, label)));
+  }
   const STATUS = { ok: "успешно", partial: "частично", error: "ошибка", running: "выполняется",
                    interrupted: "прерван", degraded: "есть ошибки" };
   const ALERTS = { high_cpl: "Высокий CPL", budget_exhausted: "Бюджет исчерпан", low_budget: "Бюджет на исходе",
@@ -280,6 +288,7 @@
         tb.append(h("tr", {},
           h("td", {}, h("div", {}, p.name, p.enabled ? null : [" ", pill("muted-pill", "выключен")]),
                       h("div", { class: "muted" }, p.project_id, p.mock_profile ? " · mock: " + p.mock_profile : "")),
+          h("td", {}, featurePills(p.features)),
           h("td", {}, p.meta_ad_account_id ? "act_" + p.meta_ad_account_id : "—",
             h("div", {}, mockMode ? pill("mock", "mock") : yes(p.meta_token_set, "токен есть"))),
           h("td", {}, p.crm_type),
@@ -386,6 +395,9 @@
     $("#result-status").replaceChildren(statusPill(payload.status));
     const res = payload.result || {};
     const body = $("#result-body"); body.className = ""; body.replaceChildren();
+    const skipped = Object.keys(res.skipped || {});
+    if (skipped.length) body.append(h("div", { class: "notice muted-pill", style: "margin-bottom:12px" },
+      "Пропущены (модуль выключен в features): " + skipped.map(projectName).join(", ")));
     if (res.error) body.append(h("div", { class: "notice error" }, res.error));
     else if (payload.job === "rnp") body.append(...renderRnp(res).flat().filter(Boolean));
     else if (payload.job === "alerts") body.append(...renderAlerts(res).flat().filter(Boolean));

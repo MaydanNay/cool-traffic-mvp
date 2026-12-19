@@ -203,11 +203,15 @@ async def weekly_report(
     project_id: str | None = None,
 ) -> dict:
     end = end_date or (datetime.now(settings.tz).date() - timedelta(days=1))
-    results, errors = {}, {}
+    results, errors, skipped = {}, {}, {}
     for project in select_projects(settings, project_id):
+        if not project.features.weekly_report:
+            log.info("weekly_report: %s skipped (feature disabled: weekly_report)", project.project_id)
+            skipped[project.project_id] = "feature disabled"
+            continue
         try:
             results[project.project_id] = await report_project(project, end, settings, storage, http)
         except Exception as e:
             log.exception("weekly_report: ошибка проекта %s", project.project_id)
             errors[project.project_id] = f"{type(e).__name__}: {e}"
-    return {"end_date": end.isoformat(), "projects": results, "errors": errors}
+    return {"end_date": end.isoformat(), "projects": results, "errors": errors, "skipped": skipped}
