@@ -64,7 +64,7 @@ projects:
     name: "Фитнес-клуб «Пульс» (Казань)"
     currency: RUB
     meta_ad_account_id: "1112223334"
-    crm_type: mock
+    crm_type: mock                                  # фейковые продажи — только при MOCK_MODE=true
     google_sheet_id: "1QwErTyUiOpAsDfGhJkLzXcVbNm1234567890"
     telegram_chat_id: "-1001112223334"
     alert_rules:

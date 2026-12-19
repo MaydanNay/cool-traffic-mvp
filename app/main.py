@@ -144,7 +144,13 @@ async def lifespan(app: FastAPI):
     logging.getLogger("apscheduler").setLevel(logging.WARNING)
     logging.getLogger("uvicorn.access").addFilter(RedactSecretsFilter())
 
-    load_projects(settings)  # валидация конфига на старте: падаем сразу, а не в 8 утра
+    projects = load_projects(settings)  # валидация конфига на старте: падаем сразу, а не в 8 утра
+    if not settings.mock_mode:
+        if not settings.api_token:
+            log.warning("API_TOKEN не задан: /run/*, /runs, /projects и /outbox (там телефоны лидов) открыты "
+                        "без ключа. Не выставляйте порт сервиса в интернет без API_TOKEN.")
+        if not settings.meta_app_secret and any(p.features.leads_webhook for p in projects):
+            log.warning("META_APP_SECRET не задан: подпись вебхуков Meta (X-Hub-Signature-256) не проверяется.")
     runtime = Runtime(settings)
     runtime.storage.mark_stale_runs()
     if settings.scheduler_enabled:

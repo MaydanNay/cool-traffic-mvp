@@ -109,6 +109,13 @@ def normalize_phone(raw: str) -> tuple[str, str]:
     return ("+" + digits if raw.strip().startswith("+") else digits), digits
 
 
+def _dedupe_digits(digits: str) -> str:
+    """Ключ дубля по телефону: «8 999 …» и «+7 999 …» — один и тот же номер (РФ/КЗ)."""
+    if len(digits) == 11 and digits.startswith("8"):
+        return "7" + digits[1:]
+    return digits
+
+
 async def _read_body(request: Request) -> bytes:
     declared = request.headers.get("content-length")
     if declared and declared.isdigit() and int(declared) > MAX_BODY_BYTES:
@@ -176,7 +183,7 @@ def build_site_lead(payload: dict[str, Any], settings: Settings, now: datetime |
     if not external_id:
         # Нет ID от отправителя: один и тот же телефон в пределах суток (по TZ сервиса) = дубль
         bucket = now.astimezone(settings.tz).date().isoformat()
-        key = digits or values["name"].lower()
+        key = _dedupe_digits(digits) or values["name"].lower()
         external_id = "auto-" + hashlib.sha256(f"{key}|{bucket}".encode()).hexdigest()[:16]
 
     return Lead(
@@ -253,7 +260,13 @@ def lead_card(project: Project, lead: Lead) -> str:
 
 # ------------------------------------------------------------------ обработка
 
-_sheet_locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+_sheet_locks: dict[tuple[str, str], asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+def _lock_key(settings: Settings, project: Project) -> tuple[str, str]:
+    """Блокировка на конкретную вкладку: два проекта могут писать в одну таблицу/лист."""
+    sheet = f"mock:{project.project_id}" if settings.mock_mode else (project.google_sheet_id or project.project_id)
+    return sheet, project.leads_sheet_tab_name.strip().lower()
 
 
 async def process_lead(
@@ -275,7 +288,7 @@ async def process_lead(
     try:
         lead = await get_lead()
         backend = await open_sheet(settings, project, project.leads_sheet_tab_name)
-        async with _sheet_locks[pid]:  # чтение «последней строки» + запись должны быть атомарны
+        async with _sheet_locks[_lock_key(settings, project)]:  # чтение «последней строки» + запись должны быть атомарны
             row = await asyncio.to_thread(append_lead_row, backend, lead.to_row(settings))
     except BaseException:
         storage.release_lead(pid, external_id)
@@ -299,8 +312,9 @@ def _disabled(project: Project) -> dict[str, Any]:
 
 
 def _error(e: Exception) -> JSONResponse:
+    # Подробности — только в лог: эндпоинт публичный, текст ошибки может содержать внутренние детали
     log.exception("Ошибка обработки лида")
-    return JSONResponse({"status": "error", "detail": f"{type(e).__name__}: {e}"}, status_code=500)
+    return JSONResponse({"status": "error", "detail": "внутренняя ошибка, см. лог сервиса"}, status_code=500)
 
 
 # ------------------------------------------------------------------ сайт / Tilda / квизы
@@ -398,7 +412,7 @@ async def _handle_meta(rt, payload: dict[str, Any], resolve: Callable[[str | Non
         except Exception as e:
             log.exception("Лид Meta %s не обработан", leadgen_id)
             failed = True
-            res = {"status": "error", "external_id": f"meta:{leadgen_id}", "detail": f"{type(e).__name__}: {e}"}
+            res = {"status": "error", "external_id": f"meta:{leadgen_id}", "detail": "внутренняя ошибка, см. лог сервиса"}
         results.append({"project_id": project.project_id, **res})
     # 500 → Meta повторит доставку; уже записанные лиды при повторе станут duplicate
     return JSONResponse({"status": "error" if failed else "ok", "results": results}, status_code=500 if failed else 200)
