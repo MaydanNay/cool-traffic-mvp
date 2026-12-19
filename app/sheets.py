@@ -86,12 +86,14 @@ def col_letter(col: int) -> str:
 
 
 def build_rnp_row(day: date, meta, crm, status, now: datetime) -> dict[str, Any]:
-    """meta: MetaDaily, crm: CrmDaily | None, status: MetaAccountStatus | None."""
+    """meta: MetaDaily, crm: CrmDaily | None, status: MetaAccountStatus | None.
+
+    Если crm/status = None, соответствующих ключей в строке НЕТ — upsert не трогает эти ячейки
+    (сбой CRM не затирает ранее записанную выручку, а пересинк старых дней — снимок статусов).
+    """
     spend = round(meta.spend, 2)
     leads = meta.leads
-    sales = crm.paid if crm else None
-    revenue = crm.revenue if crm else None
-    return {
+    row: dict[str, Any] = {
         "date": day.isoformat(),
         "spend": spend,
         "impressions": meta.impressions,
@@ -99,15 +101,19 @@ def build_rnp_row(day: date, meta, crm, status, now: datetime) -> dict[str, Any]
         "ctr": meta.ctr,
         "leads": leads,
         "cpl": round(spend / leads, 2) if leads else None,
-        "crm_records": crm.records if crm else None,
-        "sales": sales,
-        "revenue": revenue,
-        "conversion_rate": round(sales / leads * 100, 2) if (sales is not None and leads) else None,
-        "roas": round(revenue / spend, 2) if (revenue is not None and spend) else None,
-        "active_campaigns": status.active_campaigns if status else None,
-        "disapproved_ads": len(status.disapproved_ads) if status else None,
         "updated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
     }
+    if crm is not None:
+        row.update(
+            crm_records=crm.records,
+            sales=crm.paid,
+            revenue=crm.revenue,
+            conversion_rate=round(crm.paid / leads * 100, 2) if leads else None,
+            roas=round(crm.revenue / spend, 2) if spend else None,
+        )
+    if status is not None:
+        row.update(active_campaigns=status.active_campaigns, disapproved_ads=len(status.disapproved_ads))
+    return row
 
 
 # ------------------------------------------------------------------ backends
@@ -157,10 +163,11 @@ class MockSheetBackend:
 def _gspread_client(sa_file: str | None, sa_json: str | None):
     import gspread
 
+    # BackOffHTTPClient повторяет запросы при 429/5xx (лимит Sheets API — 60 запросов/мин)
     if sa_json:
-        return gspread.service_account_from_dict(json.loads(sa_json))
+        return gspread.service_account_from_dict(json.loads(sa_json), http_client=gspread.BackOffHTTPClient)
     if sa_file:
-        return gspread.service_account(filename=sa_file)
+        return gspread.service_account(filename=sa_file, http_client=gspread.BackOffHTTPClient)
     raise RuntimeError("Не задан GOOGLE_SERVICE_ACCOUNT_FILE или GOOGLE_SERVICE_ACCOUNT_JSON")
 
 
@@ -231,29 +238,64 @@ def _header_map(values: list[list[Any]]) -> tuple[dict[str, int], list[tuple[int
     return mapping, new_cells
 
 
-def upsert_rnp_row(backend: SheetBackend, row: dict[str, Any]) -> dict[str, Any]:
-    """Идемпотентная запись: строка с той же датой обновляется, иначе добавляется после последней даты."""
-    target = parse_sheet_date(row["date"])
+def _cell(r: list[Any], col: int) -> Any:
+    return r[col - 1] if len(r) >= col else ""
+
+
+def upsert_rnp_rows(backend: SheetBackend, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Идемпотентная запись нескольких дней за одно чтение и одну запись.
+
+    * строка с той же датой обновляется (если дублей несколько — последняя);
+    * новая дата пишется в первую строку ниже последней даты, где ВСЕ наши колонки пусты —
+      так не затирается, например, строка «Итого» с формулами под данными;
+    * пишутся только ключи, присутствующие в row (None → пустая ячейка).
+    """
     values = backend.get_values()
     mapping, cells = _header_map(values)
     date_col = mapping["date"]
+    our_cols = [mapping[k] for k, _ in RNP_COLUMNS]
 
-    found_row, last_date_row = None, 1
+    by_date: dict[date, int] = {}
+    last_date_row = 1
     for r_idx, r in enumerate(values[1:], start=2):
-        cell = r[date_col - 1] if len(r) >= date_col else ""
-        d = parse_sheet_date(cell)
-        if d is None:
-            continue
-        last_date_row = r_idx
-        if d == target:
-            found_row = r_idx  # если дублей несколько (руками) — обновляем последний
+        d = parse_sheet_date(_cell(r, date_col))
+        if d is not None:
+            by_date[d] = r_idx
+            last_date_row = r_idx
 
-    target_row = found_row or last_date_row + 1
-    for key, _ in RNP_COLUMNS:
-        value = row.get(key)
-        cells.append((target_row, mapping[key], "" if value is None else value))
+    def is_free(r_idx: int) -> bool:
+        if r_idx > len(values):
+            return True
+        return all(str(_cell(values[r_idx - 1], c)).strip() == "" for c in our_cols)
+
+    used: set[int] = set()
+    next_free = last_date_row + 1
+    results = []
+    for row in sorted(rows, key=lambda x: str(x["date"])):
+        target = parse_sheet_date(row["date"])
+        if target is None:
+            raise ValueError(f"некорректная дата строки: {row['date']!r}")
+        found = by_date.get(target)
+        if found:
+            r_idx = found
+        else:
+            while not is_free(next_free) or next_free in used:
+                next_free += 1
+            r_idx = next_free
+            by_date[target] = r_idx
+        used.add(r_idx)
+        for key, _ in RNP_COLUMNS:
+            if key in row:
+                value = row[key]
+                cells.append((r_idx, mapping[key], "" if value is None else value))
+        results.append({"date": target.isoformat(), "action": "updated" if found else "inserted", "row": r_idx})
     backend.write_cells(cells)
-    return {"action": "updated" if found_row else "inserted", "row": target_row}
+    return results
+
+
+def upsert_rnp_row(backend: SheetBackend, row: dict[str, Any]) -> dict[str, Any]:
+    res = upsert_rnp_rows(backend, [row])[0]
+    return {"action": res["action"], "row": res["row"]}
 
 
 def read_rnp_rows(backend: SheetBackend) -> dict[date, dict[str, Any]]:

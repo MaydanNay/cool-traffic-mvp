@@ -1,0 +1,435 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cool Traffic — панель</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --card: #ffffff; --ink: #16181d; --muted: #6b7280; --line: #e5e7eb;
+    --accent: #2f5bea; --accent-ink: #ffffff;
+    --ok: #15803d; --ok-bg: #dcfce7; --warn: #b45309; --warn-bg: #fef3c7;
+    --err: #b91c1c; --err-bg: #fee2e2; --info: #1d4ed8; --info-bg: #dbeafe; --gray-bg: #f1f2f4;
+    --radius: 10px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --card: #171a21; --ink: #e8eaee; --muted: #9aa1ad; --line: #2a2f39;
+      --accent: #5b7cff; --ok: #4ade80; --ok-bg: #12301f; --warn: #fbbf24; --warn-bg: #3a2c0b;
+      --err: #f87171; --err-bg: #3b1414; --info: #93c5fd; --info-bg: #13254a; --gray-bg: #222631;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { background: var(--card); border-bottom: 1px solid var(--line); }
+  @media (min-width: 981px) { header { position: sticky; top: 0; z-index: 5; } }
+  .bar { max-width: 1240px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .brand { font-weight: 700; font-size: 16px; letter-spacing: -.01em; }
+  .brand small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+  .spacer { flex: 1; }
+  main { max-width: 1240px; margin: 0 auto; padding: 20px; display: grid; gap: 20px; }
+  h2 { font-size: 15px; margin: 0 0 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; min-width: 0; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+  @media (max-width: 980px) { .grid3, .grid2 { grid-template-columns: 1fr; } }
+  .job h3 { margin: 0; font-size: 15px; }
+  .job p.desc { margin: 4px 0 12px; color: var(--muted); font-size: 13px; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; margin-bottom: 12px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; }
+  .controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  label.field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+  input, select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line);
+                  border-radius: 7px; padding: 6px 8px; }
+  button { font: inherit; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+           padding: 7px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .55; cursor: progress; }
+  button.link { border: 0; background: none; color: var(--accent); padding: 0; }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .ok, .sent { color: var(--ok); background: var(--ok-bg); } .partial, .warning, .degraded { color: var(--warn); background: var(--warn-bg); }
+  .error, .critical, .failed { color: var(--err); background: var(--err-bg); }
+  .running, .mock, .dry_run { color: var(--info); background: var(--info-bg); }
+  .muted-pill, .interrupted, .nothing_to_send { color: var(--muted); background: var(--gray-bg); }
+  .muted { color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .scroll { overflow-x: auto; }
+  pre { white-space: pre-wrap; word-break: break-word; font: 13px/1.5 var(--mono); background: var(--gray-bg);
+        border-radius: 8px; padding: 12px; margin: 8px 0 0; max-height: 460px; overflow: auto; }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .msg { border-top: 1px solid var(--line); padding: 10px 0; }
+  .msg:first-child { border-top: 0; padding-top: 0; }
+  .msg .meta { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
+  .msg pre { max-height: 220px; }
+  .notice { padding: 10px 12px; border-radius: 8px; font-size: 13px; }
+  .hidden { display: none !important; }
+  .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent;
+          border-radius: 50%; animation: s .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  .project-block + .project-block { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .project-block h4 { margin: 0 0 6px; font-size: 14px; }
+  details summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+  tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--gray-bg); }
+</style>
+</head>
+<body>
+<header>
+  <div class="bar">
+    <div class="brand">Cool Traffic<small>РНП · Алерты · Отчёты</small></div>
+    <span id="health-pill" class="pill muted-pill">…</span>
+    <span id="mode-pills" class="chips"></span>
+    <span class="spacer"></span>
+    <label class="field" style="flex-direction:row;align-items:center;gap:6px">Проект
+      <select id="project-filter"><option value="">Все проекты</option></select>
+    </label>
+    <button id="key-btn" title="Ключ API (X-API-Key)">🔑 Ключ</button>
+  </div>
+</header>
+
+<main>
+  <div id="key-bar" class="card hidden">
+    <h2>Нужен ключ API</h2>
+    <p class="muted" style="margin:0 0 10px">На сервере задан <code>API_TOKEN</code>. Введите его, он сохранится только в этом браузере.</p>
+    <div class="controls">
+      <input id="key-input" type="password" placeholder="X-API-Key" style="min-width:280px" autocomplete="off">
+      <button class="primary" id="key-save">Сохранить</button>
+      <button id="key-clear">Очистить</button>
+    </div>
+  </div>
+
+  <div id="global-error" class="notice error hidden"></div>
+
+  <section class="grid3">
+    <div class="card job" data-job="rnp">
+      <h3>Автозаполнение РНП</h3>
+      <p class="desc">Meta + CRM → строки листа «РНП» в Google Sheets. Без даты пересинхронизирует последние дни до вчера.</p>
+      <dl class="kv"><dt>Следующий запуск</dt><dd data-next>—</dd><dt>Последний</dt><dd data-last>—</dd></dl>
+      <div class="controls">
+        <label class="field">Дата (необязательно)<input type="date" id="rnp-date"></label>
+        <button class="primary" data-run="rnp" style="align-self:flex-end">Запустить синк</button>
+      </div>
+    </div>
+    <div class="card job" data-job="alerts">
+      <h3>Алерты в Telegram</h3>
+      <p class="desc">CPL, бюджет, баны, отклонённые объявления, «нет лидов». Повторы в пределах cooldown не отправляются.</p>
+      <dl class="kv"><dt>Следующий запуск</dt><dd data-next>—</dd><dt>Последний</dt><dd data-last>—</dd></dl>
+      <div class="controls">
+        <button class="primary" data-run="alerts">Проверить алерты</button>
+      </div>
+    </div>
+    <div class="card job" data-job="report">
+      <h3>Недельный отчёт</h3>
+      <p class="desc">7 дней против предыдущих 7 из листа РНП → выводы LLM → черновик в Telegram таргетологу.</p>
+      <dl class="kv"><dt>Следующий запуск</dt><dd data-next>—</dd><dt>Последний</dt><dd data-last>—</dd></dl>
+      <div class="controls">
+        <label class="field">Конец недели (необязательно)<input type="date" id="report-date"></label>
+        <button class="primary" data-run="report" style="align-self:flex-end">Сгенерировать</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="result-card">
+    <div class="controls" style="justify-content:space-between;margin-bottom:8px">
+      <h2 style="margin:0" id="result-title">Результат запуска</h2>
+      <span id="result-status"></span>
+    </div>
+    <div id="result-body" class="muted">Запустите задачу или выберите запуск в истории ниже.</div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>История запусков</h2>
+      <div class="scroll"><table id="runs-table">
+        <thead><tr><th>#</th><th>Задача</th><th>Запуск</th><th>Начало</th><th class="num">Длит.</th><th>Статус</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </div>
+    <div class="card">
+      <div class="controls" style="justify-content:space-between;margin-bottom:12px">
+        <h2 style="margin:0">Сообщения в Telegram</h2>
+        <select id="outbox-kind"><option value="">Все</option><option value="alert">Алерты</option><option value="report">Отчёты</option></select>
+      </div>
+      <div id="outbox"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Проекты</h2>
+    <div class="scroll"><table id="projects-table">
+      <thead><tr><th>Проект</th><th>Meta</th><th>CRM</th><th>Таблица</th><th>Telegram</th>
+        <th class="num">Макс. CPL</th><th class="num">Мин. расход</th><th class="num">Нет лидов, ч</th><th>Бюджет</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const JOBS = { rnp: "РНП", alerts: "Алерты", report: "Отчёт" };
+  const STATUS = { ok: "успешно", partial: "частично", error: "ошибка", running: "выполняется",
+                   interrupted: "прерван", degraded: "есть ошибки" };
+  const ALERTS = { high_cpl: "Высокий CPL", budget_exhausted: "Бюджет исчерпан", low_budget: "Бюджет на исходе",
+                   ads_disapproved: "Отклонённые объявления", no_leads: "Нет лидов", account_disabled: "Кабинет заблокирован",
+                   account_unsettled: "Проблема с оплатой", account_status: "Статус кабинета", meta_api_error: "Ошибка Meta API" };
+  const DELIVERY = { sent: "отправлено", mock: "mock (не отправлено)", dry_run: "dry run (не отправлено)",
+                     failed: "не доставлено", nothing_to_send: "нечего отправлять" };
+  const nf = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
+  const $ = (s) => document.querySelector(s);
+  let projectsCache = [];
+  let serverTz = undefined; // время показываем в часовом поясе сервиса (TZ), а не браузера
+  let mockMode = false;
+  let busy = {};
+
+  // ---- безопасное построение DOM (никакого innerHTML с данными)
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === "class") el.className = v;
+      else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? "" : v);
+    }
+    for (const kid of kids.flat()) {
+      if (kid === null || kid === undefined || kid === false) continue;
+      el.append(kid instanceof Node ? kid : String(kid));
+    }
+    return el;
+  }
+  const pill = (cls, text) => h("span", { class: "pill " + cls }, text);
+  const statusPill = (s) => pill(s, STATUS[s] || s);
+  const num = (v) => (v === null || v === undefined || v === "") ? "—" : nf.format(v);
+  function fmtTime(iso) {
+    if (!iso) return "—";
+    const o = { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" };
+    try { return new Date(iso).toLocaleString("ru-RU", Object.assign({ timeZone: serverTz }, o)); }
+    catch (_) { return new Date(iso).toLocaleString("ru-RU", o); }
+  }
+  function duration(a, b) {
+    if (!a || !b) return "—";
+    const s = Math.max(0, Math.round((new Date(b) - new Date(a)) / 1000));
+    return s < 60 ? s + " с" : Math.floor(s / 60) + " мин " + (s % 60) + " с";
+  }
+  function projectName(id) { const p = projectsCache.find(x => x.project_id === id); return p ? p.name : id; }
+
+  // ---- API
+  const key = () => localStorage.getItem("ct_api_key") || "";
+  async function api(path, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (key()) headers["X-API-Key"] = key();
+    const r = await fetch(path, Object.assign({}, opts, { headers }));
+    let body = null;
+    try { body = await r.json(); } catch (_) {}
+    if (r.status === 401) { $("#key-bar").classList.remove("hidden"); throw new Error("Нужен ключ API"); }
+    return { status: r.status, body };
+  }
+  function showError(msg) {
+    const el = $("#global-error");
+    if (!msg) { el.classList.add("hidden"); return; }
+    el.textContent = msg; el.classList.remove("hidden");
+  }
+
+  // ---- health
+  async function loadHealth() {
+    try {
+      const { body } = await api("/health");
+      serverTz = body.timezone; mockMode = body.mock_mode;
+      const hp = $("#health-pill");
+      hp.className = "pill " + body.status; hp.textContent = body.status === "ok" ? "работает" : "есть ошибки в прогонах";
+      const modes = $("#mode-pills"); modes.replaceChildren();
+      if (body.mock_mode) modes.append(pill("mock", "MOCK_MODE"));
+      if (body.dry_run) modes.append(pill("dry_run", "DRY_RUN"));
+      if (!body.scheduler.enabled) modes.append(pill("muted-pill", "расписание выключено"));
+      modes.append(pill("muted-pill", body.timezone));
+      document.querySelectorAll(".job").forEach(card => {
+        const job = card.dataset.job;
+        const next = body.scheduler.next_runs[job];
+        card.querySelector("[data-next]").textContent = next ? fmtTime(next) : "—";
+        const last = body.last_runs[job];
+        const dd = card.querySelector("[data-last]"); dd.replaceChildren();
+        if (last) dd.append(statusPill(last.status), " ", fmtTime(last.started_at), " ",
+                            h("span", { class: "muted" }, last.trigger === "manual" ? "вручную" : "по расписанию"));
+        else dd.textContent = "ещё не запускалась";
+      });
+      showError(null);
+    } catch (e) {
+      const hp = $("#health-pill"); hp.className = "pill error"; hp.textContent = "сервис недоступен";
+      if (e.message !== "Нужен ключ API") showError("Не удалось получить /health: " + e.message);
+    }
+  }
+
+  // ---- проекты
+  async function loadProjects() {
+    try {
+      const { status, body } = await api("/projects");
+      if (status !== 200) return;
+      projectsCache = body;
+      const sel = $("#project-filter"); const cur = sel.value;
+      sel.replaceChildren(h("option", { value: "" }, "Все проекты"),
+        ...body.filter(p => p.enabled).map(p => h("option", { value: p.project_id }, p.name)));
+      sel.value = cur;
+      const yes = (b, t) => b ? pill("ok", t || "да") : pill("error", "нет");
+      const tb = $("#projects-table tbody"); tb.replaceChildren();
+      for (const p of body) {
+        const r = p.alert_rules;
+        const budget = [r.low_budget_amount != null ? "≤ " + num(r.low_budget_amount) : null,
+                        r.min_balance_ratio != null ? "≤ " + Math.round(r.min_balance_ratio * 100) + "%" : null].filter(Boolean).join(" или ") || "—";
+        tb.append(h("tr", {},
+          h("td", {}, h("div", {}, p.name, p.enabled ? null : [" ", pill("muted-pill", "выключен")]),
+                      h("div", { class: "muted" }, p.project_id, p.mock_profile ? " · mock: " + p.mock_profile : "")),
+          h("td", {}, p.meta_ad_account_id ? "act_" + p.meta_ad_account_id : "—",
+            h("div", {}, mockMode ? pill("mock", "mock") : yes(p.meta_token_set, "токен есть"))),
+          h("td", {}, p.crm_type),
+          h("td", {}, p.google_sheet_id ? h("a", { href: "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(p.google_sheet_id), target: "_blank", rel: "noopener" }, "лист «" + p.sheet_tab_name + "»") : pill("error", "не задана")),
+          h("td", {}, yes(p.telegram_chat_set, "чат задан")),
+          h("td", { class: "num" }, num(r.max_cpl)), h("td", { class: "num" }, num(r.min_spend)),
+          h("td", { class: "num" }, num(r.no_leads_hours)), h("td", {}, budget)));
+      }
+    } catch (_) {}
+  }
+
+  // ---- история и outbox
+  async function loadRuns() {
+    try {
+      const { status, body } = await api("/runs?limit=25");
+      if (status !== 200) return;
+      const tb = $("#runs-table tbody"); tb.replaceChildren();
+      if (!body.length) tb.append(h("tr", {}, h("td", { colspan: 6, class: "muted" }, "Запусков пока не было")));
+      for (const r of body) {
+        tb.append(h("tr", { class: "clickable", title: "Показать сводку", onclick: () => renderResult({
+            job: r.job, run_id: r.run_id || r.id, status: r.status, result: r.summary || {} }, true) },
+          h("td", { class: "muted" }, r.id), h("td", {}, JOBS[r.job] || r.job),
+          h("td", {}, r.trigger === "manual" ? "вручную" : r.trigger === "schedule" ? "расписание" : r.trigger),
+          h("td", {}, fmtTime(r.started_at)), h("td", { class: "num" }, duration(r.started_at, r.finished_at)),
+          h("td", {}, statusPill(r.status))));
+      }
+    } catch (_) {}
+  }
+  async function loadOutbox() {
+    try {
+      const { status, body } = await api("/outbox?limit=30");
+      if (status !== 200) return;
+      const kind = $("#outbox-kind").value;
+      const box = $("#outbox"); box.replaceChildren();
+      const items = body.filter(m => !kind || m.kind === kind);
+      if (!items.length) box.append(h("div", { class: "muted" }, "Сообщений пока нет"));
+      for (const m of items) {
+        box.append(h("div", { class: "msg" },
+          h("div", { class: "meta" }, pill(m.kind === "alert" ? "warning" : "running", m.kind === "alert" ? "алерт" : "отчёт"),
+            pill(m.status, DELIVERY[m.status] || m.status), h("span", {}, projectName(m.project_id)),
+            h("span", {}, "→ чат " + (m.chat_id || "—")), h("span", {}, "· " + fmtTime(m.created_at))),
+          h("pre", {}, m.text)));
+      }
+    } catch (_) {}
+  }
+
+  // ---- рендер результатов
+  function errorsBlock(errors) {
+    const entries = Object.entries(errors || {});
+    if (!entries.length) return null;
+    return h("div", { class: "notice error", style: "margin-bottom:12px" },
+      h("strong", {}, "Ошибки по проектам:"),
+      h("ul", { style: "margin:6px 0 0;padding-left:18px" }, entries.map(([p, e]) => h("li", {}, projectName(p) + ": " + e))));
+  }
+  function warningsList(ws) {
+    if (!ws || !ws.length) return null;
+    return h("div", { class: "notice warning", style: "margin-top:8px" }, ws.map(w => h("div", {}, "⚠ " + w)));
+  }
+  function renderRnp(res) {
+    const tb = h("tbody");
+    for (const [pid, p] of Object.entries(res.projects || {})) {
+      for (const row of p.rows || []) {
+        const d = row.data || {};
+        tb.append(h("tr", {}, h("td", {}, projectName(pid)), h("td", {}, row.date),
+          h("td", {}, pill(row.action === "inserted" ? "ok" : row.action === "updated" ? "running" : "muted-pill",
+                           row.action === "inserted" ? "добавлена" : row.action === "updated" ? "обновлена" : row.action)),
+          h("td", { class: "num" }, row.row ?? "—"), h("td", { class: "num" }, num(d.spend)), h("td", { class: "num" }, num(d.leads)),
+          h("td", { class: "num" }, num(d.cpl)), h("td", { class: "num" }, num(d.sales)), h("td", { class: "num" }, num(d.revenue)),
+          h("td", { class: "num" }, num(d.roas))));
+      }
+    }
+    const warns = Object.entries(res.projects || {}).flatMap(([pid, p]) => (p.warnings || []).map(w => projectName(pid) + ": " + w));
+    return [errorsBlock(res.errors),
+      h("div", { class: "scroll" }, h("table", {}, h("thead", {}, h("tr", {}, ["Проект", "Дата", "Строка", "№", "Расход", "Лиды", "CPL", "Продажи", "Выручка", "ROAS"]
+        .map((t, i) => h("th", { class: i >= 3 ? "num" : "" }, t)))), tb)),
+      warningsList(warns)];
+  }
+  function renderAlerts(res) {
+    const blocks = Object.entries(res.projects || {}).map(([pid, p]) => {
+      const sent = new Set(p.sent || []);
+      const chips = (p.detected || []).map(t => pill(sent.has(t) ? "warning" : "muted-pill",
+        (ALERTS[t] || t) + (sent.has(t) ? "" : " · повтор, не отправлен")));
+      return h("div", { class: "project-block" },
+        h("h4", {}, projectName(pid), " ", pill(p.delivery, DELIVERY[p.delivery] || p.delivery)),
+        chips.length ? h("div", { class: "chips" }, chips) : h("div", { class: "muted" }, "✓ Проблем не найдено"),
+        warningsList(p.check_errors));
+    });
+    return [errorsBlock(res.errors), blocks.length ? blocks : h("div", { class: "muted" }, "Нет данных")];
+  }
+  function renderReport(res) {
+    const blocks = Object.entries(res.projects || {}).map(([pid, p]) => {
+      const f = p.facts;
+      const src = { llm: "LLM", mock: "mock-шаблон", fallback: "шаблон (LLM недоступна)" }[p.text_source] || p.text_source;
+      return h("div", { class: "project-block" },
+        h("h4", {}, projectName(pid), " ", pill(p.delivery, DELIVERY[p.delivery] || p.delivery), " ", pill("muted-pill", src)),
+        f ? h("div", { class: "muted" }, "Период " + f.period_current.from + " — " + f.period_current.to +
+              " (дней с данными: " + f.period_current.days_with_data + "/7)") : null,
+        p.text ? h("pre", {}, p.text) : h("div", { class: "muted" }, "Текст отчёта не хранится в истории: смотрите «Сообщения в Telegram»."));
+    });
+    return [errorsBlock(res.errors), blocks.length ? blocks : h("div", { class: "muted" }, "Нет данных")];
+  }
+  function renderResult(payload, fromHistory) {
+    $("#result-title").textContent = (JOBS[payload.job] || payload.job) + " · запуск #" + (payload.run_id ?? "—") + (fromHistory ? " (из истории)" : "");
+    $("#result-status").replaceChildren(statusPill(payload.status));
+    const res = payload.result || {};
+    const body = $("#result-body"); body.className = ""; body.replaceChildren();
+    if (res.error) body.append(h("div", { class: "notice error" }, res.error));
+    else if (payload.job === "rnp") body.append(...renderRnp(res).flat().filter(Boolean));
+    else if (payload.job === "alerts") body.append(...renderAlerts(res).flat().filter(Boolean));
+    else if (payload.job === "report") body.append(...renderReport(res).flat().filter(Boolean));
+    body.append(h("details", { style: "margin-top:12px" }, h("summary", {}, "JSON"), h("pre", {}, JSON.stringify(payload, null, 2))));
+    if (!fromHistory) $("#result-card").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // ---- запуск задач
+  async function run(job, btn) {
+    if (busy[job]) return;
+    busy[job] = true; btn.disabled = true;
+    const label = btn.textContent; btn.replaceChildren(h("span", { class: "spin" }), "Выполняется…");
+    const params = new URLSearchParams();
+    const pid = $("#project-filter").value; if (pid) params.set("project_id", pid);
+    if (job === "rnp" && $("#rnp-date").value) params.set("date", $("#rnp-date").value);
+    if (job === "report" && $("#report-date").value) params.set("end_date", $("#report-date").value);
+    try {
+      const { status, body } = await api("/run/" + job + (params.toString() ? "?" + params : ""), { method: "POST" });
+      if (status === 409) showError("Задача «" + JOBS[job] + "» уже выполняется — дождитесь окончания.");
+      else if (body && body.job) { showError(null); renderResult(body, false); }
+      else showError("Ошибка " + status + ": " + JSON.stringify(body && body.detail || body));
+    } catch (e) { showError(e.message); }
+    finally {
+      busy[job] = false; btn.disabled = false; btn.textContent = label;
+      loadHealth(); loadRuns(); loadOutbox();
+    }
+  }
+  document.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", () => run(b.dataset.run, b)));
+
+  // ---- ключ API
+  $("#key-btn").addEventListener("click", () => $("#key-bar").classList.toggle("hidden"));
+  $("#key-save").addEventListener("click", () => {
+    localStorage.setItem("ct_api_key", $("#key-input").value.trim()); $("#key-input").value = "";
+    $("#key-bar").classList.add("hidden"); refreshAll();
+  });
+  $("#key-clear").addEventListener("click", () => { localStorage.removeItem("ct_api_key"); refreshAll(); });
+  $("#outbox-kind").addEventListener("change", loadOutbox);
+
+  async function refreshAll() { await loadHealth(); await loadProjects(); loadRuns(); loadOutbox(); }
+  refreshAll();
+  setInterval(loadHealth, 20000);
+  setInterval(() => { loadRuns(); loadOutbox(); }, 60000);
+})();
+</script>
+</body>
+</html>

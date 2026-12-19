@@ -60,7 +60,7 @@ async def send_message(
     url = f"https://api.telegram.org/bot{settings.telegram_bot_token}/sendMessage"
     try:
         for chunk in split_text(text):
-            await _post_with_retry(http, url, {"chat_id": chat_id, "text": chunk, "disable_web_page_preview": True})
+            await _post_with_retry(http, url, {"chat_id": chat_id, "text": chunk, "link_preview_options": {"is_disabled": True}})
     except Exception as e:
         storage.add_outbox(kind, project_id, chat_id, "failed", text)
         raise TelegramError(str(e)) from e

@@ -5,7 +5,7 @@ import asyncio
 import json
 import logging
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -101,6 +101,10 @@ class HourBucket:
 class MetaSource(Protocol):
     async def daily_insights(self, account_id: str, day: date, lead_types: list[str]) -> MetaDaily: ...
 
+    async def daily_range(
+        self, account_id: str, since: date, until: date, lead_types: list[str]
+    ) -> dict[date, MetaDaily]: ...
+
     async def account_status(self, account_id: str) -> MetaAccountStatus: ...
 
     async def hourly_activity(
@@ -177,23 +181,36 @@ class MetaClient:
             pages += 1
         return items
 
-    async def daily_insights(self, account_id: str, day: date, lead_types: list[str]) -> MetaDaily:
+    async def daily_range(
+        self, account_id: str, since: date, until: date, lead_types: list[str]
+    ) -> dict[date, MetaDaily]:
+        """Статистика по дням за период одним запросом. Дни без показов → нули."""
         rows = await self._paginate(
             f"act_{account_id}/insights",
             {
                 "level": "account",
                 "fields": "spend,impressions,clicks,actions",
-                "time_range": json.dumps({"since": day.isoformat(), "until": day.isoformat()}),
+                "time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
+                "time_increment": 1,
+                "limit": 100,
             },
         )
-        result = MetaDaily()
+        result: dict[date, MetaDaily] = {}
+        d = since
+        while d <= until:
+            result[d] = MetaDaily()
+            d += timedelta(days=1)
         for r in rows:
-            result.spend += float(r.get("spend") or 0)
-            result.impressions += int(r.get("impressions") or 0)
-            result.clicks += int(r.get("clicks") or 0)
-            result.leads += extract_leads(r.get("actions"), lead_types)
-        result.spend = round(result.spend, 2)
+            day = date.fromisoformat(r.get("date_start") or since.isoformat())
+            m = result.setdefault(day, MetaDaily())
+            m.spend = round(m.spend + float(r.get("spend") or 0), 2)
+            m.impressions += int(r.get("impressions") or 0)
+            m.clicks += int(r.get("clicks") or 0)
+            m.leads += extract_leads(r.get("actions"), lead_types)
         return result
+
+    async def daily_insights(self, account_id: str, day: date, lead_types: list[str]) -> MetaDaily:
+        return (await self.daily_range(account_id, day, day, lead_types))[day]
 
     async def account_status(self, account_id: str) -> MetaAccountStatus:
         info = await self._request(

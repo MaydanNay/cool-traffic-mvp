@@ -62,6 +62,15 @@ class MockMetaClient:
             fraction = max(0.25, (now.hour + now.minute / 60) / 24)
         return mock_meta_daily(self.project, day, fraction)
 
+    async def daily_range(
+        self, account_id: str, since: date, until: date, lead_types: list[str]
+    ) -> dict[date, MetaDaily]:
+        result, d = {}, since
+        while d <= until:
+            result[d] = await self.daily_insights(account_id, d, lead_types)
+            d += timedelta(days=1)
+        return result
+
     async def account_status(self, account_id: str) -> MetaAccountStatus:
         status = MetaAccountStatus(
             account_name=f"[MOCK] {self.project.name}",
@@ -102,12 +111,13 @@ class MockMetaClient:
 def seed_mock_sheet(backend, project: Project, settings: Settings) -> None:
     """Заполняет новый mock-лист историей за 14 дней (до позавчера включительно),
     чтобы /run/report работал сразу, а /run/rnp за вчера вставлял новую строку."""
-    from app.sheets import build_rnp_row, upsert_rnp_row
+    from app.sheets import build_rnp_row, upsert_rnp_rows
 
     today = datetime.now(settings.tz).date()
     seed_time = datetime.combine(today, time(8), tzinfo=settings.tz)
+    rows = []
     for offset in range(SEED_DAYS + 1, 1, -1):
         day = today - timedelta(days=offset)
         status = MetaAccountStatus(active_campaigns=3)
-        row = build_rnp_row(day, mock_meta_daily(project, day), mock_crm_daily(project, day), status, seed_time)
-        upsert_rnp_row(backend, row)
+        rows.append(build_rnp_row(day, mock_meta_daily(project, day), mock_crm_daily(project, day), status, seed_time))
+    upsert_rnp_rows(backend, rows)

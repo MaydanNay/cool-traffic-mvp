@@ -4,7 +4,8 @@ from __future__ import annotations
 import asyncio
 import logging
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import httpx
@@ -12,13 +13,25 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from app import alerts, reporter, rnp
-from app.config import Settings, load_projects, load_settings
+from app.config import Settings, load_projects, load_settings, select_projects
 from app.storage import Storage
 
 log = logging.getLogger("cool_traffic")
+
+STATIC_DIR = Path(__file__).parent / "static"
+
+
+def last_fire_time(trigger: CronTrigger, now: datetime, lookback_days: int = 8) -> datetime | None:
+    """Последний момент <= now, когда cron должен был сработать (APScheduler 3 не умеет это сам)."""
+    t = trigger.get_next_fire_time(None, now - timedelta(days=lookback_days))
+    last = None
+    while t and t <= now:
+        last = t
+        t = trigger.get_next_fire_time(t, t + timedelta(seconds=1))
+    return last
 
 
 class JobBusy(Exception):
@@ -68,11 +81,26 @@ class Runtime:
         sched = AsyncIOScheduler(timezone=s.tz)
         common = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 3600}
         # ВНИМАНИЕ: в cron дни недели указывайте именами (mon, tue…) — в APScheduler 0 = понедельник
-        sched.add_job(self.scheduled, CronTrigger.from_crontab(s.rnp_cron, timezone=s.tz), args=["rnp"], id="rnp", **common)
+        rnp_trigger = CronTrigger.from_crontab(s.rnp_cron, timezone=s.tz)
+        report_trigger = CronTrigger.from_crontab(s.report_cron, timezone=s.tz)
+        now = datetime.now(s.tz)
+        sched.add_job(self.scheduled, rnp_trigger, args=["rnp"], id="rnp", **common)
+        # первая проверка алертов — через минуту после старта, дальше по интервалу
         sched.add_job(self.scheduled, IntervalTrigger(minutes=s.alerts_interval_minutes, timezone=s.tz),
-                      args=["alerts"], id="alerts", **common)
-        sched.add_job(self.scheduled, CronTrigger.from_crontab(s.report_cron, timezone=s.tz), args=["report"],
-                      id="report", **common)
+                      args=["alerts"], id="alerts", next_run_time=now + timedelta(minutes=1), **common)
+        sched.add_job(self.scheduled, report_trigger, args=["report"], id="report", **common)
+
+        # Планировщик хранит задачи в памяти: если контейнер лежал в момент запуска — догоняем.
+        for name, trigger, window in (("rnp", rnp_trigger, timedelta(days=7)),
+                                      ("report", report_trigger, timedelta(hours=24))):
+            if name == "report" and not self.storage.has_runs("report"):
+                continue  # первый деплой не должен сразу слать клиентам «пропущенный» отчёт
+            last = last_fire_time(trigger, now)
+            done = self.storage.last_success_at(name)
+            if last and now - last <= window and (done is None or datetime.fromisoformat(done) < last):
+                log.warning("Пропущен плановый запуск %s (%s) — догоняю через 30 секунд", name, last)
+                sched.add_job(self.scheduled, "date", run_date=now + timedelta(seconds=30), args=[name],
+                              id=f"{name}_catchup", **common)
         sched.start()
         self.scheduler = sched
 
@@ -87,7 +115,10 @@ def _summary(result: dict) -> dict:
     out: dict[str, Any] = {k: v for k, v in result.items() if k not in ("projects",)}
     projects = {}
     for pid, r in (result.get("projects") or {}).items():
-        projects[pid] = {k: v for k, v in r.items() if k not in ("text", "facts", "data")}
+        slim = {k: v for k, v in r.items() if k not in ("text", "facts", "data")}
+        if "rows" in slim:  # rnp: без полных данных строк
+            slim["rows"] = [{k: v for k, v in row.items() if k != "data"} for row in slim["rows"]]
+        projects[pid] = slim
     out["projects"] = projects
     return out
 
@@ -126,6 +157,11 @@ def require_token(x_api_key: str | None = Header(default=None), rt: Runtime = De
 
 
 async def _run(rt: Runtime, name: str, **kwargs: Any) -> JSONResponse:
+    if kwargs.get("project_id"):
+        try:
+            select_projects(rt.settings, kwargs["project_id"])
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0]))
     try:
         payload = await rt.run_job(name, "manual", **kwargs)
     except JobBusy:
@@ -140,13 +176,17 @@ async def health(rt: Runtime = Depends(get_runtime)) -> dict:
     if rt.scheduler:
         for job in rt.scheduler.get_jobs():
             next_runs[job.id] = job.next_run_time.isoformat() if job.next_run_time else None
+    last_runs = rt.storage.last_runs()
+    failing = sorted(job for job, r in last_runs.items() if r["status"] in ("error", "partial"))
     return {
-        "status": "ok",
+        # HTTP всегда 200 (это liveness для Docker); проблемы прогонов — в status/failing_jobs
+        "status": "degraded" if failing else "ok",
+        "failing_jobs": failing,
         "mock_mode": rt.settings.mock_mode,
         "dry_run": rt.settings.dry_run,
         "timezone": rt.settings.timezone,
         "scheduler": {"enabled": rt.scheduler is not None, "next_runs": next_runs},
-        "last_runs": rt.storage.last_runs(),
+        "last_runs": last_runs,
     }
 
 
@@ -177,3 +217,37 @@ async def run_report(
 async def outbox(rt: Runtime = Depends(get_runtime), limit: int = Query(default=20, le=200)):
     """Последние исходящие сообщения (в MOCK_MODE — то, что ушло бы в Telegram)."""
     return rt.storage.recent_outbox(limit)
+
+
+@app.get("/runs", dependencies=[Depends(require_token)])
+async def runs(rt: Runtime = Depends(get_runtime), limit: int = Query(default=30, le=200)):
+    """История запусков из state.db (со сводкой результата)."""
+    return rt.storage.recent_runs(limit)
+
+
+@app.get("/projects", dependencies=[Depends(require_token)])
+async def projects(rt: Runtime = Depends(get_runtime)):
+    """Проекты из projects.yaml БЕЗ секретов — только что настроено и какие пороги."""
+    out = []
+    for p in load_projects(rt.settings, only_enabled=False):
+        out.append({
+            "project_id": p.project_id,
+            "name": p.name,
+            "enabled": p.enabled,
+            "currency": p.currency,
+            "meta_ad_account_id": p.meta_ad_account_id,
+            "meta_token_set": bool(p.meta_token(rt.settings)),
+            "crm_type": p.crm_type,
+            "google_sheet_id": p.google_sheet_id,
+            "sheet_tab_name": p.sheet_tab_name,
+            "telegram_chat_set": bool(p.chat_id(rt.settings)),
+            "alert_rules": p.alert_rules.model_dump(),
+            "mock_profile": p.mock_profile if rt.settings.mock_mode else None,
+        })
+    return out
+
+
+@app.get("/", include_in_schema=False)
+async def index():
+    """Веб-панель. Сама страница данных не содержит — всё грузится через API (с X-API-Key, если задан)."""
+    return FileResponse(STATIC_DIR / "index.html")

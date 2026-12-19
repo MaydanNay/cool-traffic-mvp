@@ -64,6 +64,7 @@ class Settings(BaseModel):
 
     scheduler_enabled: bool = True
     rnp_cron: str = "0 8 * * *"
+    rnp_lookback_days: int = Field(default=3, ge=1, le=31)
     alerts_interval_minutes: int = 120
     report_cron: str = "0 9 * * mon"
 
@@ -98,6 +99,7 @@ def load_settings() -> Settings:
         llm_temperature=None if temperature_raw.lower() == "none" else float(temperature_raw),
         scheduler_enabled=_env_bool("SCHEDULER_ENABLED", True),
         rnp_cron=_env_str("RNP_CRON", "0 8 * * *"),
+        rnp_lookback_days=int(_env_float("RNP_LOOKBACK_DAYS", 3)),
         alerts_interval_minutes=int(_env_float("ALERTS_INTERVAL_MINUTES", 120)),
         report_cron=_env_str("REPORT_CRON", "0 9 * * mon"),
         alert_cooldown_hours=_env_float("ALERT_COOLDOWN_HOURS", 6),

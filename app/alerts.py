@@ -38,19 +38,71 @@ def _fmt(value: float | None, currency: str = "") -> str:
     return f"{s} {currency}".strip()
 
 
-async def evaluate_project(project: Project, settings: Settings, http: httpx.AsyncClient) -> list[Alert]:
+async def evaluate_project(
+    project: Project, settings: Settings, http: httpx.AsyncClient
+) -> tuple[list[Alert], list[str]]:
+    """Возвращает (алерты, ошибки проверок). Каждая проверка изолирована:
+    сбой одной (например, insights) не скрывает остальные (например, бан кабинета)."""
     meta = get_meta_client(project, settings, http)
     acc = project.meta_ad_account_id or ""
     rules = project.alert_rules
     cur = project.currency
     alerts: list[Alert] = []
+    api_errors: list[MetaAPIError] = []
+    errors: list[str] = []
 
-    status = await meta.account_status(acc)
-    cur = status.currency or cur
-    tz = ZoneInfo(status.timezone_name) if status.timezone_name else settings.tz
+    async def guarded(name: str, coro):
+        try:
+            return await coro
+        except MetaAPIError as e:
+            api_errors.append(e)
+        except Exception as e:
+            log.exception("Проверка %s проекта %s упала", name, project.project_id)
+            errors.append(f"{name}: {type(e).__name__}: {e}")
+        return None
+
+    tz = settings.tz
+    status = await guarded("account_status", meta.account_status(acc))
+    if status is not None:
+        cur = status.currency or cur
+        if status.timezone_name:
+            tz = ZoneInfo(status.timezone_name)
+        alerts += _status_alerts(status, rules, cur)
     now = datetime.now(tz)
 
-    # 1. Блокировка / проблемы кабинета
+    # CPL за сегодня выше порога
+    if rules.max_cpl:
+        today = await guarded("cpl", meta.daily_insights(acc, now.date(), project.lead_action_types))
+        if today and today.leads and today.spend >= rules.min_spend and today.spend / today.leads > rules.max_cpl:
+            alerts.append(Alert("high_cpl", WARNING,
+                                f"📈 CPL сегодня {_fmt(today.spend / today.leads, cur)} > порога "
+                                f"{_fmt(rules.max_cpl, cur)} (расход {_fmt(today.spend, cur)}, лидов {today.leads})."))
+
+    # Нет лидов N часов при активном расходе
+    if rules.no_leads_hours:
+        window_start = (now - timedelta(hours=rules.no_leads_hours)).replace(minute=0, second=0, microsecond=0)
+        buckets = await guarded(
+            "no_leads",
+            meta.hourly_activity(acc, window_start.date(), now.date(), project.lead_action_types, tz),
+        )
+        if buckets is not None:
+            window = [b for b in buckets if b.start >= window_start]
+            spend = sum(b.spend for b in window)
+            leads = sum(b.leads for b in window)
+            if leads == 0 and spend > max(rules.min_spend, 0):
+                alerts.append(Alert("no_leads", WARNING,
+                                    f"🕳 Нет лидов {rules.no_leads_hours} ч при расходе {_fmt(spend, cur)} за этот период."))
+
+    if api_errors:
+        # протухший токен / нет доступа к кабинету — тоже повод написать
+        e = api_errors[0]
+        alerts.append(Alert("meta_api_error", WARNING, f"❗️ Ошибка Meta API: {e}", _fp(e.code, e.subcode)))
+    return alerts, errors
+
+
+def _status_alerts(status, rules, cur: str) -> list[Alert]:
+    alerts: list[Alert] = []
+    # Блокировка / проблемы кабинета
     if status.account_status in (2, 101):
         alerts.append(Alert("account_disabled", CRITICAL,
                             f"⛔️ Рекламный кабинет ЗАБЛОКИРОВАН/закрыт (статус {status.status_name}, "
@@ -62,7 +114,7 @@ async def evaluate_project(project: Project, settings: Settings, http: httpx.Asy
         alerts.append(Alert("account_status", WARNING,
                             f"⚠️ Статус кабинета: {status.status_name}.", _fp(status.account_status)))
 
-    # 2. Бюджет (лимит расходов кабинета)
+    # Бюджет (лимит расходов кабинета)
     remaining = status.remaining_budget
     if remaining is not None:
         if remaining <= 0:
@@ -78,32 +130,13 @@ async def evaluate_project(project: Project, settings: Settings, http: httpx.Asy
                                     f"💸 Бюджет на исходе: осталось {_fmt(remaining, cur)} "
                                     f"из лимита {_fmt(status.spend_cap, cur)}."))
 
-    # 3. Отклонённые объявления
+    # Отклонённые объявления
     if status.disapproved_ads:
-        ids = sorted(a["id"] for a in status.disapproved_ads)
+        ids = sorted(str(a["id"]) for a in status.disapproved_ads)
         lines = "\n".join(f"  • {a['name']} ({a.get('campaign') or '—'})" for a in status.disapproved_ads[:10])
         more = f"\n  …и ещё {len(ids) - 10}" if len(ids) > 10 else ""
         alerts.append(Alert("ads_disapproved", WARNING,
                             f"🚫 Отклонённые объявления: {len(ids)}\n{lines}{more}", _fp(*ids)))
-
-    # 4. CPL за сегодня выше порога
-    if rules.max_cpl:
-        today = await meta.daily_insights(acc, now.date(), project.lead_action_types)
-        if today.leads and today.spend >= rules.min_spend and today.spend / today.leads > rules.max_cpl:
-            alerts.append(Alert("high_cpl", WARNING,
-                                f"📈 CPL сегодня {_fmt(today.spend / today.leads, cur)} > порога "
-                                f"{_fmt(rules.max_cpl, cur)} (расход {_fmt(today.spend, cur)}, лидов {today.leads})."))
-
-    # 5. Нет лидов N часов при активном расходе
-    if rules.no_leads_hours:
-        window_start = (now - timedelta(hours=rules.no_leads_hours)).replace(minute=0, second=0, microsecond=0)
-        buckets = await meta.hourly_activity(acc, window_start.date(), now.date(), project.lead_action_types, tz)
-        window = [b for b in buckets if b.start >= window_start]
-        spend = sum(b.spend for b in window)
-        leads = sum(b.leads for b in window)
-        if leads == 0 and spend > max(rules.min_spend, 0):
-            alerts.append(Alert("no_leads", WARNING,
-                                f"🕳 Нет лидов {rules.no_leads_hours} ч при расходе {_fmt(spend, cur)} за этот период."))
     return alerts
 
 
@@ -122,11 +155,7 @@ def format_message(project: Project, alerts: list[Alert]) -> str:
 
 
 async def check_project(project: Project, settings: Settings, storage: Storage, http: httpx.AsyncClient) -> dict:
-    try:
-        alerts = await evaluate_project(project, settings, http)
-    except MetaAPIError as e:
-        # протухший токен / нет доступа к кабинету — тоже повод написать
-        alerts = [Alert("meta_api_error", WARNING, f"❗️ Ошибка Meta API: {e}", _fp(e.code, e.subcode))]
+    alerts, check_errors = await evaluate_project(project, settings, http)
 
     fresh, suppressed = [], []
     for a in alerts:
@@ -148,6 +177,7 @@ async def check_project(project: Project, settings: Settings, storage: Storage, 
         "sent": [a.alert_type for a in fresh],
         "suppressed_duplicates": suppressed,
         "delivery": status,
+        "check_errors": check_errors,
     }
 
 
@@ -157,7 +187,10 @@ async def check_alerts(
     results, errors = {}, {}
     for project in select_projects(settings, project_id):
         try:
-            results[project.project_id] = await check_project(project, settings, storage, http)
+            res = await check_project(project, settings, storage, http)
+            results[project.project_id] = res
+            if res["check_errors"]:
+                errors[project.project_id] = "; ".join(res["check_errors"])
         except Exception as e:
             log.exception("check_alerts: ошибка проекта %s", project.project_id)
             errors[project.project_id] = f"{type(e).__name__}: {e}"

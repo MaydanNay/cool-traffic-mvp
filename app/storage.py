@@ -104,6 +104,28 @@ class Storage:
             }
         return result
 
+    def last_success_at(self, job: str) -> str | None:
+        rows = self._query(
+            "SELECT started_at FROM runs WHERE job=? AND status IN ('ok','partial') ORDER BY id DESC LIMIT 1",
+            (job,),
+        )
+        return rows[0]["started_at"] if rows else None
+
+    def has_runs(self, job: str) -> bool:
+        return bool(self._query("SELECT 1 FROM runs WHERE job=? LIMIT 1", (job,)))
+
+    def recent_runs(self, limit: int = 30) -> list[dict]:
+        rows = self._query("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,))
+        out = []
+        for r in rows:
+            d = dict(r)
+            try:
+                d["summary"] = json.loads(d["summary"]) if d["summary"] else None
+            except ValueError:
+                pass
+            out.append(d)
+        return out
+
     def mark_stale_runs(self) -> None:
         """Запуски, оборванные рестартом процесса, помечаем как прерванные."""
         self._exec("UPDATE runs SET status='interrupted' WHERE status='running'")
