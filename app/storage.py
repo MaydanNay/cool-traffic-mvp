@@ -32,6 +32,14 @@ CREATE TABLE IF NOT EXISTS alert_log (
 );
 CREATE INDEX IF NOT EXISTS idx_alert_key ON alert_log(project_id, alert_type, fingerprint, sent_at);
 
+CREATE TABLE IF NOT EXISTS processed_leads (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id  TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    UNIQUE (project_id, external_id)
+);
+
 CREATE TABLE IF NOT EXISTS outbox (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     kind       TEXT NOT NULL,
@@ -160,6 +168,25 @@ class Storage:
                VALUES (?,?,?,?,?,?,?)""",
             (project_id, alert_type, fingerprint, bucket, severity, message, _iso(now)),
         )
+
+    # ------------------------------------------------------------ leads
+    def claim_lead(self, project_id: str, external_id: str) -> bool:
+        """Атомарно резервирует лид. False — такой external_id уже обработан (дубль).
+        UNIQUE + INSERT OR IGNORE защищает и от двух одновременных одинаковых вебхуков."""
+        cur = self._exec(
+            "INSERT OR IGNORE INTO processed_leads(project_id, external_id, created_at) VALUES (?,?,?)",
+            (project_id, external_id, _iso(utcnow())),
+        )
+        return cur.rowcount == 1
+
+    def release_lead(self, project_id: str, external_id: str) -> None:
+        """Снимает резерв, если лид не удалось записать — повторная доставка обработает его заново."""
+        self._exec("DELETE FROM processed_leads WHERE project_id=? AND external_id=?", (project_id, external_id))
+
+    def lead_processed(self, project_id: str, external_id: str) -> bool:
+        return bool(self._query(
+            "SELECT 1 FROM processed_leads WHERE project_id=? AND external_id=?", (project_id, external_id)
+        ))
 
     # ------------------------------------------------------------ outbox
     def add_outbox(self, kind: str, project_id: str | None, chat_id: str | None, status: str, text: str) -> None:

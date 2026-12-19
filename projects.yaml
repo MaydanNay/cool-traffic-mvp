@@ -17,6 +17,12 @@ projects:
     google_sheet_id: "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
     sheet_tab_name: "РНП"
     telegram_chat_id: "-1001234567890"
+    # --- приём лидов (POST /webhooks/lead/dental_msk, POST /webhooks/meta/dental_msk)
+    leads_sheet_tab_name: "Лиды"                  # по умолчанию «Лиды»; должен отличаться от РНП
+    webhook_secret: ${WEBHOOK_SECRET_DENTAL}       # ?secret=… или заголовок X-Webhook-Secret
+    meta_verify_token: ${META_VERIFY_TOKEN_DENTAL} # Verify Token из настроек вебхука Meta
+    meta_page_id: "102030405060708"                # для общего вебхука /webhooks/meta
+    # meta_page_access_token: ${META_PAGE_TOKEN_DENTAL}  # если META_ACCESS_TOKEN не видит лиды страницы
     alert_rules:
       max_cpl: 1000          # CPL выше — алерт (в валюте кабинета)
       min_spend: 500         # CPL и «нет лидов» проверяем только при расходе выше

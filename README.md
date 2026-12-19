@@ -5,6 +5,7 @@
 1. **Каждый день в 08:00** заполняет лист `РНП` в Google Sheets: Meta Ads + CRM (Altegio / amoCRM), вчерашний день плюс пересинк двух предыдущих.
 2. **Каждые 2 часа** проверяет алерты (CPL, бюджет, баны, «нет лидов») и пишет в Telegram, без спама.
 3. **По понедельникам в 09:00** собирает черновик недельного отчёта с выводами LLM и отправляет его таргетологу в Telegram.
+4. **Принимает лиды** с сайтов, Tilda, квизов и из лид-форм Meta (замена Albato / ApiX-Drive): записывает их в лист `Лиды` и присылает карточку лида в Telegram. Подробнее — в разделе [Приём лидов](#приём-лидов-сайты-tilda-квизы-meta-lead-ads).
 
 Плюс **веб-панель** на http://localhost:8000: статус, ручной запуск задач, результаты, история запусков, отправленные сообщения, проекты.
 
@@ -191,6 +192,100 @@ projects:
 
 > **Бюджет** считается по «Лимиту расходов аккаунта» (`spend_cap − amount_spent`). Чтобы алерт о бюджете работал, задайте лимит в Ads Manager → Настройки оплаты. Остаток предоплаченного баланса Meta API надёжно не отдаёт, поэтому в MVP он не используется.
 
+## Приём лидов (сайты, Tilda, квизы, Meta Lead Ads)
+
+Модуль `app/webhooks.py` принимает заявки и для каждой:
+
+1. **Проверяет дубль** по `external_id` в `state.db` (таблица `processed_leads`, уникальный ключ `project_id + external_id`). Дубль → ответ `{"status": "duplicate"}`, без записи в таблицу и без сообщения.
+2. **Дописывает строку** в отдельный лист `Лиды` (`leads_sheet_tab_name`) той же таблицы проекта. Лист РНП модуль не читает и не меняет. Колонки: `Дата/время, Имя, Телефон, Источник, UTM Source, UTM Medium, UTM Campaign, UTM Content, UTM Term, fbclid, Комментарий, External ID`. Как и в РНП, колонки ищутся по заголовкам: свои колонки справа (статус, менеджер, формулы) не затираются.
+3. **Отправляет карточку лида** в `telegram_chat_id` проекта.
+
+Как это устроено надёжно:
+* дубль проверяется атомарно (`INSERT OR IGNORE`), поэтому два одинаковых вебхука, пришедших одновременно, дадут одну строку;
+* если таблица недоступна, лид **не** помечается обработанным и сервис отвечает 500: отправитель (Tilda, Meta) повторит доставку и лид не потеряется;
+* если не отправилось сообщение в Telegram, лид всё равно записан (в ответе будет `"telegram": "failed"`);
+* данные пишутся в таблицу «как есть» (RAW): `=HYPERLINK(...)` из формы не станет формулой, а `+7…` не превратится в число;
+* дописывание строки выполняется под блокировкой, поэтому параллельные заявки не перезаписывают друг друга;
+* в `MOCK_MODE` лист — локальный JSON, Telegram — `outbox`; в `DRY_RUN` в таблицу ничего не пишется, дубли не фиксируются, карточка уходит в `outbox`.
+
+Эндпоинты вебхуков **не требуют** `X-API-Key`: их вызывают внешние сервисы. Защищайте их `webhook_secret` и подписью Meta (см. ниже).
+
+### Настройка проекта
+
+```yaml
+  - project_id: dental_msk
+    # ...
+    leads_sheet_tab_name: "Лиды"                  # по умолчанию «Лиды»; не может совпадать с листом РНП
+    webhook_secret: ${WEBHOOK_SECRET_DENTAL}       # секрет для сайтов (настоятельно рекомендуется)
+    meta_verify_token: ${META_VERIFY_TOKEN_DENTAL} # Verify Token вебхука Meta
+    meta_page_id: "102030405060708"                # ID страницы Facebook (для общего вебхука)
+    # meta_page_access_token: ${META_PAGE_TOKEN_DENTAL}  # если общий токен не видит лиды страницы
+```
+
+### Сайт, Tilda, квиз: `POST /webhooks/lead/{project_id}`
+
+Принимает JSON или `application/x-www-form-urlencoded` (так шлёт Tilda). Поля (регистр не важен):
+
+| Поле | Синонимы | |
+|---|---|---|
+| `external_id` | `tranid` (Tilda), `lead_id`, `request_id` | если нет — `auto-<хэш(телефон + дата)>`: один телефон в течение суток (по `TZ`) считается дублем |
+| `name` | `Name`, `имя`, `fio`, `full_name` | нужен `name` или `phone` |
+| `phone` | `Phone`, `телефон`, `tel`, `phone_number` | цифры нормализуются: `+7 (999) 123-45-67` → `+79991234567` |
+| `source` | `formname` | по умолчанию `Сайт` |
+| `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term`, `fbclid` | | |
+| `comment` | `message`, `комментарий` | |
+
+Все остальные поля формы (ответы квиза, email и т. п.) переносятся в «Комментарий» в виде `поле: значение`.
+
+Секрет передаётся одним из способов: заголовком `X-Webhook-Secret`, параметром `?secret=` в URL или полем `secret` в теле. В логах сервера `secret=` маскируется.
+
+Пример со своего сайта или квиза:
+
+```bash
+curl -X POST "https://ВАШ-ДОМЕН/webhooks/lead/dental_msk" \
+  -H "Content-Type: application/json" \
+  -H "X-Webhook-Secret: СЕКРЕТ" \
+  -d '{"name":"Анна","phone":"+7 999 123-45-67","source":"Квиз","utm_source":"facebook","utm_campaign":"winter","comment":"Перезвонить после 18:00"}'
+```
+
+Ответ: `{"status":"ok","external_id":"auto-…","row":2,"telegram":"sent"}`, а при повторе — `{"status":"duplicate",...}`.
+
+**Tilda:** Настройки сайта → Формы → Webhook → адрес `https://ВАШ-ДОМЕН/webhooks/lead/dental_msk?secret=СЕКРЕТ`, затем подключите вебхук к нужным формам. Тестовый запрос Tilda (`test=test`) получает ответ `{"status":"test_ok"}`, а `tranid` заявки используется как `external_id`. Если UTM-метки приходят отдельными полями `utm_*`, они подхватываются автоматически. Проверьте это тестовой заявкой: в зависимости от настроек Tilda метки могут приходить внутри поля `COOKIES`, которое сервис не разбирает.
+
+Пример запроса в формате Tilda:
+
+```bash
+curl -X POST "https://ВАШ-ДОМЕН/webhooks/lead/dental_msk?secret=СЕКРЕТ" \
+  --data-urlencode "Name=Анна" --data-urlencode "Phone=+7 999 123-45-67" \
+  -d "tranid=1234567:89&formname=Заявка&utm_source=facebook"
+```
+
+### Meta Lead Ads: вебхук `leadgen`
+
+1. В [приложении Meta](https://developers.facebook.com/apps) → **Webhooks** → объект **Page** → **Subscribe to this object**:
+   * **Callback URL** — `https://ВАШ-ДОМЕН/webhooks/meta/dental_msk` (на один проект) или `https://ВАШ-ДОМЕН/webhooks/meta` (общий, см. ниже);
+   * **Verify Token** — значение `meta_verify_token` проекта (для общего адреса — `META_VERIFY_TOKEN`). Meta отправит `GET` с `hub.challenge`, сервис вернёт его в ответ;
+   * подпишитесь на поле **leadgen**.
+2. Подпишите приложение на страницу: в [Graph API Explorer](https://developers.facebook.com/tools/explorer/) с токеном страницы выполните `POST /{page_id}/subscribed_apps?subscribed_fields=leadgen`.
+3. Токену (`META_ACCESS_TOKEN` системного пользователя или `meta_page_access_token`) нужны права `leads_retrieval`, `pages_manage_metadata`, `pages_show_list` и доступ к странице. По `leadgen_id` из вебхука сервис запрашивает сам лид через Graph API.
+4. Пропишите `META_APP_SECRET` (App Secret приложения): тогда каждый вебхук проверяется по подписи `X-Hub-Signature-256`, а поддельные запросы получают 403. Даже без секрета подделать данные лида нельзя, потому что они берутся из Graph API, а не из тела запроса. Но с секретом надёжнее.
+5. Проверьте настройку через [Lead Ads Testing Tool](https://developers.facebook.com/tools/lead-ads-testing).
+
+Как поля лида Meta раскладываются по колонкам: `full_name` (или `first_name` + `last_name`) → Имя, `phone_number` → Телефон, «Meta Lead Ads · форма <id>» → Источник, `facebook` / `lead_ads` → UTM Source / Medium, кампания / объявление / группа → UTM Campaign / Content / Term, остальные ответы формы (email, вопросы) → Комментарий, `meta:<leadgen_id>` → External ID. Если Meta повторит доставку, повтор отсеется как дубль.
+
+**Один адрес или по проекту?** У приложения Meta один Callback URL на объект Page. Если все страницы клиентов подключены к одному приложению агентства, используйте общий `/webhooks/meta`: проект определяется по `page_id` (поле `meta_page_id`). Адрес `/webhooks/meta/{project_id}` подходит, когда у проекта своё приложение.
+
+В `MOCK_MODE` Graph API не вызывается: лид берётся прямо из тестового JSON (`field_data` внутри `value` события или «голый» объект лида):
+
+```bash
+curl -X POST "localhost:8000/webhooks/meta/dental_msk" -H "Content-Type: application/json" -d '{
+  "object":"page","entry":[{"id":"102030405060708","changes":[{"field":"leadgen","value":{
+    "leadgen_id":"444555666","form_id":"777","campaign_name":"Лиды | Зима",
+    "field_data":[{"name":"full_name","values":["Мария"]},{"name":"phone_number","values":["+79001112233"]}]}}]}]}'
+```
+
+**Нужен HTTPS.** Meta и Tilda шлют вебхуки только на публичный HTTPS-адрес. Поставьте перед сервисом reverse-proxy с сертификатом (Caddy, nginx + certbot) и пробросьте наружу только пути `/webhooks/*`, а панель и `/run/*` оставьте закрытыми.
+
 ## API
 
 | Метод | Описание |
@@ -203,6 +298,9 @@ projects:
 | `GET /runs?limit=30` | история запусков со сводкой |
 | `GET /projects` | проекты из `projects.yaml` **без секретов** (только «токен задан / не задан») |
 | `GET /` | веб-панель |
+| `POST /webhooks/lead/{project_id}` | лид с сайта / Tilda / квиза (см. «Приём лидов») |
+| `GET`, `POST /webhooks/meta/{project_id}` | верификация и события `leadgen` Meta Lead Ads для проекта |
+| `GET`, `POST /webhooks/meta` | общий вебхук Meta, проект определяется по `meta_page_id` |
 
 Ответ: `{"job", "run_id", "status": "ok|partial|error", "result": {...по проектам..., "errors": {...}}}`. Ошибка одного проекта не останавливает остальные (статус `partial`). HTTP 500 возвращается, только если упало всё; HTTP 409 — если задача уже выполняется; HTTP 404 — неизвестный `project_id`.
 
@@ -236,7 +334,7 @@ pytest -q
 MOCK_MODE=true SCHEDULER_ENABLED=false uvicorn app.main:app --reload
 ```
 
-Тесты проверяют в mock-режиме все три эндпоинта, идемпотентность РНП, антиспам алертов, сохранность чужих колонок и строки «Итого», сохранность выручки при сбое CRM, изоляцию проверок алертов, скрытие секретов в `/projects`, `API_TOKEN`, расчёт пропущенного запуска и подсчёт лидов без задвоения.
+Тесты проверяют в mock-режиме все три эндпоинта, идемпотентность РНП, антиспам алертов, сохранность чужих колонок и строки «Итого», сохранность выручки при сбое CRM, изоляцию проверок алертов, скрытие секретов в `/projects`, `API_TOKEN`, расчёт пропущенного запуска и подсчёт лидов без задвоения. Отдельно `tests/test_webhooks.py` проверяет приём лидов: JSON и формат Tilda, защиту от дублей (по `external_id` и по телефону), секрет, подпись и верификацию Meta, общий вебхук по `page_id`, запись RAW, откат при сбое таблицы и `DRY_RUN`.
 
 ## Структура
 
@@ -252,6 +350,7 @@ app/
   rnp.py           задача sync_rnp
   alerts.py        правила алертов + антиспам + отправка
   reporter.py      недельные факты → LLM → Telegram
+  webhooks.py      приём лидов: сайт / Tilda / квиз / Meta Lead Ads → лист «Лиды» + Telegram
   notifier.py      Telegram Bot API (разбивка длинных сообщений, ретраи на 429)
   mock_data.py     фейковые данные для MOCK_MODE
 ```
@@ -267,4 +366,5 @@ app/
 * какие `lead_action_types` считаются лидом у конкретного клиента;
 * в Altegio: какие записи считать «оплатой» (сейчас это `attendance = 1`) и подходит ли поле `cost` для выручки;
 * в amoCRM: нужен ли фильтр по воронке (`crm_pipeline_id`);
+* приём лидов: отправьте тестовую заявку из Tilda или квиза и проверьте, в каких полях приходят UTM-метки; для Meta проверьте настройку через Lead Ads Testing Tool;
 * алерт «нет лидов» опирается на почасовую разбивку Meta (`hourly_stats_aggregated_by_advertiser_time_zone`). Сверьте, что лиды в ней совпадают с дневной статистикой для типа лида клиента.

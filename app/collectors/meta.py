@@ -212,6 +212,13 @@ class MetaClient:
     async def daily_insights(self, account_id: str, day: date, lead_types: list[str]) -> MetaDaily:
         return (await self.daily_range(account_id, day, day, lead_types))[day]
 
+    async def fetch_lead(self, leadgen_id: str) -> dict:
+        """Лид из Lead Ads по leadgen_id (нужен токен с правом leads_retrieval на страницу)."""
+        return await self._request(
+            str(leadgen_id),
+            {"fields": "id,created_time,field_data,form_id,ad_id,ad_name,adset_name,campaign_name,is_organic,platform"},
+        )
+
     async def account_status(self, account_id: str) -> MetaAccountStatus:
         info = await self._request(
             f"act_{account_id}",
