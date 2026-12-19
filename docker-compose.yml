@@ -1,0 +1,23 @@
+services:
+  cool-traffic:
+    build: .
+    container_name: cool-traffic-mvp
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # если .env нет — стартуем в mock-режиме
+      MOCK_MODE: ${MOCK_MODE:-true}
+      STATE_DB_PATH: /app/data/state.db
+      MOCK_DATA_DIR: /app/data/mock
+      PROJECTS_FILE: /app/projects.yaml
+    ports:
+      - "8000:8000"
+    volumes:
+      - ct_data:/app/data          # state.db и mock-таблицы (named volume — без проблем с правами)
+      - ./projects.yaml:/app/projects.yaml:ro
+      - ./secrets:/app/secrets:ro
+    restart: unless-stopped
+
+volumes:
+  ct_data:

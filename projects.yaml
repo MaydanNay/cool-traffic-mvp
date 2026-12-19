@@ -1,0 +1,55 @@
+# Список проектов (клиентов). Секреты не пишем сюда — подставляем из .env через ${VAR}.
+# ${VAR:-default} — значение по умолчанию, если переменной нет.
+#
+# В MOCK_MODE=true реальные ID/токены не нужны; поле mock_profile задаёт сценарий:
+#   healthy — всё в норме; high_cpl — CPL выше порога; problems — бан объявлений, бюджет на исходе, нет лидов.
+
+projects:
+  - project_id: dental_msk
+    name: "Стоматология «Улыбка» (Москва)"
+    currency: RUB
+    meta_ad_account_id: "act_1234567890"          # можно с префиксом act_ или без
+    # meta_access_token: ${META_TOKEN_DENTAL}      # если не задан — берётся общий META_ACCESS_TOKEN
+    crm_type: altegio                               # altegio | amocrm | mock | none
+    crm_api_key: ${ALTEGIO_PARTNER_TOKEN}
+    crm_user_token: ${ALTEGIO_USER_TOKEN_DENTAL}
+    crm_company_id: "123456"
+    google_sheet_id: "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
+    sheet_tab_name: "РНП"
+    telegram_chat_id: "-1001234567890"
+    alert_rules:
+      max_cpl: 1000          # CPL выше — алерт (в валюте кабинета)
+      min_spend: 500         # CPL и «нет лидов» проверяем только при расходе выше
+      low_budget_amount: 5000
+      min_balance_ratio: 0.1 # или остаток < 10% лимита расходов кабинета
+      no_leads_hours: 24
+    mock_profile: high_cpl
+
+  - project_id: beauty_spb
+    name: "Салон красоты «Лайм» (СПб)"
+    currency: RUB
+    meta_ad_account_id: "9876543210"
+    crm_type: amocrm
+    crm_api_key: ${AMOCRM_TOKEN_BEAUTY}
+    crm_domain: "limesalon.amocrm.ru"
+    google_sheet_id: "1ZyXwVuTsRqPoNmLkJiHgFeDcBa9876543210"
+    telegram_chat_id: "-1009876543210"
+    alert_rules:
+      max_cpl: 1200
+      min_spend: 500
+      low_budget_amount: 5000
+      no_leads_hours: 12
+    mock_profile: problems
+
+  - project_id: fitness_kzn
+    name: "Фитнес-клуб «Пульс» (Казань)"
+    currency: RUB
+    meta_ad_account_id: "1112223334"
+    crm_type: mock
+    google_sheet_id: "1QwErTyUiOpAsDfGhJkLzXcVbNm1234567890"
+    telegram_chat_id: "-1001112223334"
+    alert_rules:
+      max_cpl: 900
+      min_spend: 300
+      no_leads_hours: 24
+    mock_profile: healthy

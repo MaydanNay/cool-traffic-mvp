@@ -1,0 +1,214 @@
+"""Загрузка настроек из .env и списка проектов из projects.yaml / projects.json."""
+from __future__ import annotations
+
+import json
+import os
+import re
+from pathlib import Path
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
+
+import yaml
+from dotenv import load_dotenv
+from pydantic import BaseModel, Field, field_validator
+
+load_dotenv()
+
+_ENV_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on", "y"}
+
+
+def _env_str(name: str, default: str | None = None) -> str | None:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip()
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = _env_str(name)
+    return float(raw) if raw is not None else default
+
+
+class Settings(BaseModel):
+    mock_mode: bool = False
+    dry_run: bool = False
+    timezone: str = "Europe/Moscow"
+    log_level: str = "INFO"
+
+    projects_file: str = "projects.yaml"
+    state_db_path: str = "data/state.db"
+    mock_data_dir: str = "data/mock"
+
+    api_token: str | None = None  # если задан — /run/* требуют заголовок X-API-Key
+
+    meta_access_token: str | None = None
+    meta_api_version: str = "v23.0"
+
+    telegram_bot_token: str | None = None
+    telegram_default_chat_id: str | None = None
+
+    google_service_account_file: str | None = None
+    google_service_account_json: str | None = None
+
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    llm_model: str = "gpt-4o-mini"
+    llm_temperature: float | None = 0.2
+
+    scheduler_enabled: bool = True
+    rnp_cron: str = "0 8 * * *"
+    alerts_interval_minutes: int = 120
+    report_cron: str = "0 9 * * mon"
+
+    alert_cooldown_hours: float = 6
+    alert_critical_cooldown_hours: float = 2
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+
+def load_settings() -> Settings:
+    temperature_raw = _env_str("LLM_TEMPERATURE", "0.2")
+    return Settings(
+        mock_mode=_env_bool("MOCK_MODE", False),
+        dry_run=_env_bool("DRY_RUN", False),
+        timezone=_env_str("TZ", "Europe/Moscow"),
+        log_level=_env_str("LOG_LEVEL", "INFO"),
+        projects_file=_env_str("PROJECTS_FILE", "projects.yaml"),
+        state_db_path=_env_str("STATE_DB_PATH", "data/state.db"),
+        mock_data_dir=_env_str("MOCK_DATA_DIR", "data/mock"),
+        api_token=_env_str("API_TOKEN"),
+        meta_access_token=_env_str("META_ACCESS_TOKEN"),
+        meta_api_version=_env_str("META_API_VERSION", "v23.0"),
+        telegram_bot_token=_env_str("TELEGRAM_BOT_TOKEN"),
+        telegram_default_chat_id=_env_str("TELEGRAM_DEFAULT_CHAT_ID"),
+        google_service_account_file=_env_str("GOOGLE_SERVICE_ACCOUNT_FILE"),
+        google_service_account_json=_env_str("GOOGLE_SERVICE_ACCOUNT_JSON"),
+        llm_base_url=_env_str("LLM_BASE_URL"),
+        llm_api_key=_env_str("LLM_API_KEY"),
+        llm_model=_env_str("LLM_MODEL", "gpt-4o-mini"),
+        llm_temperature=None if temperature_raw.lower() == "none" else float(temperature_raw),
+        scheduler_enabled=_env_bool("SCHEDULER_ENABLED", True),
+        rnp_cron=_env_str("RNP_CRON", "0 8 * * *"),
+        alerts_interval_minutes=int(_env_float("ALERTS_INTERVAL_MINUTES", 120)),
+        report_cron=_env_str("REPORT_CRON", "0 9 * * mon"),
+        alert_cooldown_hours=_env_float("ALERT_COOLDOWN_HOURS", 6),
+        alert_critical_cooldown_hours=_env_float("ALERT_CRITICAL_COOLDOWN_HOURS", 2),
+    )
+
+
+# ---------------------------------------------------------------- проекты
+
+DEFAULT_LEAD_ACTION_TYPES = [
+    "lead",
+    "onsite_conversion.lead_grouped",
+    "offsite_conversion.fb_pixel_lead",
+]
+
+
+class AlertRules(BaseModel):
+    max_cpl: float | None = None
+    # минимальный расход (в валюте кабинета), начиная с которого проверяем CPL и «нет лидов»
+    min_spend: float = 0
+    low_budget_amount: float | None = None
+    min_balance_ratio: float | None = Field(default=None, ge=0, le=1)
+    no_leads_hours: int | None = 24
+    cooldown_hours: float | None = None  # переопределяет ALERT_COOLDOWN_HOURS для проекта
+
+
+class Project(BaseModel):
+    project_id: str
+    name: str
+    enabled: bool = True
+    currency: str = "RUB"
+
+    meta_ad_account_id: str | None = None
+    meta_access_token: str | None = None
+    # Порядок важен: берётся ПЕРВЫЙ найденный тип (типы Meta пересекаются, суммировать нельзя)
+    lead_action_types: list[str] = Field(default_factory=lambda: list(DEFAULT_LEAD_ACTION_TYPES))
+
+    crm_type: Literal["altegio", "amocrm", "mock", "none"] = "mock"
+    crm_api_key: str | None = None  # Altegio: partner token; amoCRM: long-lived token
+    crm_user_token: str | None = None  # Altegio: user token
+    crm_company_id: str | None = None  # Altegio: ID филиала
+    crm_domain: str | None = None  # amoCRM: example.amocrm.ru
+    crm_pipeline_id: int | None = None  # amoCRM: фильтр по воронке (опц.)
+
+    google_sheet_id: str | None = None
+    sheet_tab_name: str = "РНП"
+
+    telegram_chat_id: str | None = None
+    alert_rules: AlertRules = Field(default_factory=AlertRules)
+
+    # только для MOCK_MODE: healthy | high_cpl | problems
+    mock_profile: Literal["healthy", "high_cpl", "problems"] = "healthy"
+
+    @field_validator("meta_ad_account_id", mode="before")
+    @classmethod
+    def _strip_act_prefix(cls, v: Any) -> Any:
+        if v is None:
+            return v
+        v = str(v).strip()
+        return v[4:] if v.startswith("act_") else v
+
+    @field_validator("telegram_chat_id", "crm_company_id", mode="before")
+    @classmethod
+    def _to_str(cls, v: Any) -> Any:
+        return None if v is None else str(v)
+
+    def meta_token(self, settings: Settings) -> str | None:
+        return self.meta_access_token or settings.meta_access_token
+
+    def chat_id(self, settings: Settings) -> str | None:
+        return self.telegram_chat_id or settings.telegram_default_chat_id
+
+
+def _expand_env(value: Any) -> Any:
+    """Подставляет ${VAR} и ${VAR:-default} из окружения во все строки конфига."""
+    if isinstance(value, dict):
+        return {k: _expand_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand_env(v) for v in value]
+    if isinstance(value, str):
+        def repl(m: re.Match) -> str:
+            return os.getenv(m.group(1)) or (m.group(2) or "")
+
+        expanded = _ENV_PATTERN.sub(repl, value)
+        if _ENV_PATTERN.fullmatch(value) and expanded == "":
+            return None  # пустая переменная → поле не задано
+        return expanded
+    return value
+
+
+def load_projects(settings: Settings, only_enabled: bool = True) -> list[Project]:
+    path = Path(settings.projects_file)
+    if not path.exists():
+        raise FileNotFoundError(f"Файл проектов не найден: {path.resolve()}")
+    text = path.read_text(encoding="utf-8")
+    raw = json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)
+    if isinstance(raw, dict):
+        raw = raw.get("projects", [])
+    raw = raw or []
+    projects = [Project(**_expand_env(item)) for item in raw]
+    ids = [p.project_id for p in projects]
+    dupes = {i for i in ids if ids.count(i) > 1}
+    if dupes:
+        raise ValueError(f"Повторяющиеся project_id в {path}: {sorted(dupes)}")
+    return [p for p in projects if p.enabled or not only_enabled]
+
+
+def select_projects(settings: Settings, project_id: str | None = None) -> list[Project]:
+    projects = load_projects(settings)
+    if project_id:
+        projects = [p for p in projects if p.project_id == project_id]
+        if not projects:
+            raise KeyError(f"Проект '{project_id}' не найден или выключен")
+    return projects
