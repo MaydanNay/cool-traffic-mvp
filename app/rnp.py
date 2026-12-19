@@ -70,11 +70,15 @@ async def sync_rnp(
     else:
         yesterday = datetime.now(settings.tz).date() - timedelta(days=1)
         days = [yesterday - timedelta(days=i) for i in range(settings.rnp_lookback_days - 1, -1, -1)]
-    results, errors = {}, {}
+    results, errors, skipped = {}, {}, {}
     for project in select_projects(settings, project_id):
+        if not project.features.rnp:
+            log.info("sync_rnp: %s skipped (feature disabled: rnp)", project.project_id)
+            skipped[project.project_id] = "feature disabled"
+            continue
         try:
             results[project.project_id] = await sync_project(project, days, settings, http)
         except Exception as e:
             log.exception("sync_rnp: ошибка проекта %s", project.project_id)
             errors[project.project_id] = f"{type(e).__name__}: {e}"
-    return {"dates": [d.isoformat() for d in days], "projects": results, "errors": errors}
+    return {"dates": [d.isoformat() for d in days], "projects": results, "errors": errors, "skipped": skipped}

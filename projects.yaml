@@ -3,6 +3,12 @@
 #
 # В MOCK_MODE=true реальные ID/токены не нужны; поле mock_profile задаёт сценарий:
 #   healthy — всё в норме; high_cpl — CPL выше порога; problems — бан объявлений, бюджет на исходе, нет лидов.
+#
+# features — какие модули работают для проекта. Блок необязателен: если его нет, включено всё.
+#   rnp            — автозаполнение листа РНП (08:00 и /run/rnp)
+#   alerts         — алерты в Telegram (каждые 2 ч и /run/alerts)
+#   weekly_report  — недельный черновик отчёта (Пн 09:00 и /run/report)
+#   leads_webhook  — приём лидов /webhooks/lead и /webhooks/meta (выключен → ответ 200 {"status": "disabled"})
 
 projects:
   - project_id: dental_msk
@@ -29,6 +35,11 @@ projects:
       low_budget_amount: 5000
       min_balance_ratio: 0.1 # или остаток < 10% лимита расходов кабинета
       no_leads_hours: 24
+    features:                # полный комплект (то же самое, что не указывать блок)
+      rnp: true
+      alerts: true
+      weekly_report: true
+      leads_webhook: true
     mock_profile: high_cpl
 
   - project_id: beauty_spb
@@ -45,6 +56,8 @@ projects:
       min_spend: 500
       low_budget_amount: 5000
       no_leads_hours: 12
+    features:                # клиенту не нужен недельный отчёт — остальное работает
+      weekly_report: false
     mock_profile: problems
 
   - project_id: fitness_kzn
@@ -58,4 +71,5 @@ projects:
       max_cpl: 900
       min_spend: 300
       no_leads_hours: 24
+    # блока features нет → все модули включены
     mock_profile: healthy

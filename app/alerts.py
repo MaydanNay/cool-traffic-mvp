@@ -184,8 +184,12 @@ async def check_project(project: Project, settings: Settings, storage: Storage, 
 async def check_alerts(
     settings: Settings, storage: Storage, http: httpx.AsyncClient, project_id: str | None = None
 ) -> dict:
-    results, errors = {}, {}
+    results, errors, skipped = {}, {}, {}
     for project in select_projects(settings, project_id):
+        if not project.features.alerts:
+            log.info("check_alerts: %s skipped (feature disabled: alerts)", project.project_id)
+            skipped[project.project_id] = "feature disabled"
+            continue
         try:
             res = await check_project(project, settings, storage, http)
             results[project.project_id] = res
@@ -194,4 +198,4 @@ async def check_alerts(
         except Exception as e:
             log.exception("check_alerts: ошибка проекта %s", project.project_id)
             errors[project.project_id] = f"{type(e).__name__}: {e}"
-    return {"projects": results, "errors": errors}
+    return {"projects": results, "errors": errors, "skipped": skipped}

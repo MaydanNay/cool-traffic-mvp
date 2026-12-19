@@ -17,7 +17,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 
 from app import alerts, reporter, rnp
-from app.config import Settings, load_projects, load_settings, select_projects
+from app.config import FEATURE_NAMES, Settings, load_projects, load_settings, select_projects
 from app.storage import Storage
 from app.webhooks import router as webhooks_router
 
@@ -186,8 +186,25 @@ async def _run(rt: Runtime, name: str, **kwargs: Any) -> JSONResponse:
     return JSONResponse(payload, status_code=code)
 
 
+def _projects_summary(rt: Runtime, detailed: bool) -> dict:
+    """Сводка по активным проектам и их модулям — без секретов, токенов и ID таблиц."""
+    try:
+        projects = load_projects(rt.settings)
+    except Exception as e:  # битый projects.yaml не должен ронять liveness-проверку
+        return {"error": f"{type(e).__name__}: {e}"}
+    summary: dict[str, Any] = {
+        "active": len(projects),
+        "enabled_by_feature": {f: sum(getattr(p.features, f) for p in projects) for f in FEATURE_NAMES},
+    }
+    if detailed:
+        summary["projects"] = [
+            {"project_id": p.project_id, "name": p.name, "features": p.features.model_dump()} for p in projects
+        ]
+    return summary
+
+
 @app.get("/health")
-async def health(rt: Runtime = Depends(get_runtime)) -> dict:
+async def health(rt: Runtime = Depends(get_runtime), x_api_key: str | None = Header(default=None)) -> dict:
     next_runs = {}
     if rt.scheduler:
         for job in rt.scheduler.get_jobs():
@@ -203,6 +220,9 @@ async def health(rt: Runtime = Depends(get_runtime)) -> dict:
         "timezone": rt.settings.timezone,
         "scheduler": {"enabled": rt.scheduler is not None, "next_runs": next_runs},
         "last_runs": last_runs,
+        # список проектов — только если API_TOKEN не задан или передан верный X-API-Key;
+        # без ключа (например, Docker healthcheck) — только количества
+        "projects": _projects_summary(rt, not rt.settings.api_token or x_api_key == rt.settings.api_token),
     }
 
 
@@ -258,6 +278,7 @@ async def projects(rt: Runtime = Depends(get_runtime)):
             "sheet_tab_name": p.sheet_tab_name,
             "telegram_chat_set": bool(p.chat_id(rt.settings)),
             "alert_rules": p.alert_rules.model_dump(),
+            "features": p.features.model_dump(),
             "mock_profile": p.mock_profile if rt.settings.mock_mode else None,
         })
     return out

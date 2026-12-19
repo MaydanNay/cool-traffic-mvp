@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import yaml
 from dotenv import load_dotenv
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 load_dotenv()
 
@@ -130,6 +130,26 @@ class AlertRules(BaseModel):
     cooldown_hours: float | None = None  # переопределяет ALERT_COOLDOWN_HOURS для проекта
 
 
+FEATURE_NAMES = ("rnp", "alerts", "weekly_report", "leads_webhook")
+
+
+class Features(BaseModel):
+    """Какие модули работают для проекта. Нет блока features → всё включено (как раньше).
+
+    extra="forbid": опечатка (например, weekly_reports) — ошибка при старте, а не молча включённый модуль.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    rnp: bool = True
+    alerts: bool = True
+    weekly_report: bool = True
+    leads_webhook: bool = True
+
+    def enabled_list(self) -> list[str]:
+        return [name for name in FEATURE_NAMES if getattr(self, name)]
+
+
 class Project(BaseModel):
     project_id: str
     name: str
@@ -161,6 +181,7 @@ class Project(BaseModel):
     meta_page_access_token: str | None = None  # токен для чтения лидов (иначе META_ACCESS_TOKEN)
 
     alert_rules: AlertRules = Field(default_factory=AlertRules)
+    features: Features = Field(default_factory=Features)
 
     # только для MOCK_MODE: healthy | high_cpl | problems
     mock_profile: Literal["healthy", "high_cpl", "problems"] = "healthy"
@@ -177,6 +198,11 @@ class Project(BaseModel):
     @classmethod
     def _to_str(cls, v: Any) -> Any:
         return None if v is None else str(v)
+
+    @field_validator("features", "alert_rules", mode="before")
+    @classmethod
+    def _empty_block(cls, v: Any) -> Any:
+        return {} if v is None else v  # «features:» без значений в YAML = блок по умолчанию
 
     @model_validator(mode="after")
     def _leads_tab_differs(self) -> "Project":
