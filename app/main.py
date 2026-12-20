@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from app import alerts, reporter, rnp
+from app import alerts, attribution, capi, reporter, rnp
 from app.config import FEATURE_NAMES, Settings, load_projects, load_settings, select_projects
 from app.storage import Storage
 from app.webhooks import router as webhooks_router
@@ -60,11 +60,16 @@ class Runtime:
         self.settings = settings
         self.storage = Storage(settings.state_db_path)
         self.http = httpx.AsyncClient(timeout=60)
-        self.locks = {name: asyncio.Lock() for name in ("rnp", "alerts", "report")}
+        self.locks = {name: asyncio.Lock() for name in ("rnp", "alerts", "report", "capi_sync")}
         self.scheduler: AsyncIOScheduler | None = None
 
     def job_fn(self, name: str) -> Callable[..., Awaitable[dict]]:
-        return {"rnp": rnp.sync_rnp, "alerts": alerts.check_alerts, "report": reporter.weekly_report}[name]
+        return {
+            "rnp": rnp.sync_rnp,
+            "alerts": alerts.check_alerts,
+            "report": reporter.weekly_report,
+            "capi_sync": capi.sync_capi,
+        }[name]
 
     async def run_job(self, name: str, trigger: str, **kwargs: Any) -> dict:
         lock = self.locks[name]
@@ -261,6 +266,23 @@ async def run_report(
     project_id: str | None = None,
 ):
     return await _run(rt, "report", end_date=end_date, project_id=project_id)
+
+
+@app.post("/run/capi-sync", dependencies=[Depends(require_token)])
+async def run_capi_sync(rt: Runtime = Depends(get_runtime), project_id: str | None = None):
+    """Ручной прогон матчинга и отправки событий атрибуции в Meta CAPI."""
+    return await _run(rt, "capi_sync", project_id=project_id)
+
+
+@app.get("/attribution/summary", dependencies=[Depends(require_token)])
+async def attribution_summary(rt: Runtime = Depends(get_runtime), project_id: str | None = None) -> dict:
+    """Сводка сквозной аналитики и ROMI по источникам, кампаниям и объявлениям."""
+    if project_id:
+        try:
+            select_projects(rt.settings, project_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0]))
+    return attribution.build_attribution_summary(rt.storage, project_id)
 
 
 @app.get("/outbox", dependencies=[Depends(require_token)])

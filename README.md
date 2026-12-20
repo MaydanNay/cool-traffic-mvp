@@ -348,6 +348,35 @@ SCHEDULER_ENABLED=true
 * первая проверка алертов — через минуту, дальше по интервалу;
 * если контейнер лежал в момент планового запуска (перезагрузка сервера, деплой), пропущенный синк РНП (до 7 дней назад) и недельный отчёт (до 24 часов назад) догоняются через 30 секунд после старта. На самом первом запуске отчёт не догоняется, чтобы новый деплой не разослал отчёты сам; синк РНП — да.
 
+## Сквозная аналитика и Meta Conversions API (CAPI)
+
+По умолчанию флаги `features.attribution` и `features.capi` выключены (`false`), чтобы не менять поведение существующих проектов.
+
+### Настройка проекта в `projects.yaml`
+
+```yaml
+  - project_id: dental_msk
+    # ...
+    meta_pixel_id: "123456789012345"
+    capi_access_token: ${CAPI_TOKEN_DENTAL}   # опционально (иначе META_ACCESS_TOKEN)
+    capi_test_event_code: "TEST12345"        # код из Meta Events Manager → Test Events
+    features:
+      attribution: true
+      capi: true
+```
+
+### Проверка через `test_event_code` в Meta Events Manager
+
+1. Откройте **Meta Events Manager → выберите Pixel → вкладка Test Events**.
+2. Скопируйте код вида `TEST12345` и укажите его в `capi_test_event_code` (в боевом режиме перед продакшеном удалите или оставьте пустым).
+3. Для безопасной проверки без отправки в Meta используйте `DRY_RUN=true` (payload формируется, валидируется и пишется в `conversion_deliveries` со статусом `dry_run`).
+4. Запустите синхронизацию и проверьте сводку ROMI:
+   ```bash
+   curl -X POST "http://localhost:8000/run/capi-sync?project_id=dental_msk"
+   curl "http://localhost:8000/attribution/summary?project_id=dental_msk"
+   ```
+5. В режиме `MOCK_MODE=false` и `DRY_RUN=false` события `Lead` / `Purchase` с хэшированным `user_data` (SHA-256) появятся во вкладке **Test Events** в течение нескольких секунд.
+
 ## Локальная разработка и тесты
 
 ```bash

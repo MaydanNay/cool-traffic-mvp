@@ -145,6 +145,8 @@ class Features(BaseModel):
     alerts: bool = True
     weekly_report: bool = True
     leads_webhook: bool = True
+    attribution: bool = Field(default=False, exclude=True)
+    capi: bool = Field(default=False, exclude=True)
 
     def enabled_list(self) -> list[str]:
         return [name for name in FEATURE_NAMES if getattr(self, name)]
@@ -181,6 +183,13 @@ class Project(BaseModel):
     meta_page_id: str | None = None  # ID страницы — для общего вебхука /webhooks/meta
     meta_page_access_token: str | None = None  # токен для чтения лидов (иначе META_ACCESS_TOKEN)
 
+    # ---- сквозная аналитика и Meta CAPI
+    meta_pixel_id: str | None = None
+    capi_access_token: str | None = None
+    capi_test_event_code: str | None = None
+    attribution_enabled: bool = False
+    capi_enabled: bool = False
+
     alert_rules: AlertRules = Field(default_factory=AlertRules)
     features: Features = Field(default_factory=Features)
 
@@ -195,7 +204,7 @@ class Project(BaseModel):
         v = str(v).strip()
         return v[4:] if v.startswith("act_") else v
 
-    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", mode="before")
+    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", "meta_pixel_id", mode="before")
     @classmethod
     def _to_str(cls, v: Any) -> Any:
         return None if v is None else str(v)
@@ -216,6 +225,17 @@ class Project(BaseModel):
 
     def chat_id(self, settings: Settings) -> str | None:
         return self.telegram_chat_id or settings.telegram_default_chat_id
+
+    def capi_token(self, settings: Settings) -> str | None:
+        return self.capi_access_token or self.meta_access_token or settings.meta_access_token
+
+    @property
+    def attribution_on(self) -> bool:
+        return self.attribution_enabled or self.features.attribution
+
+    @property
+    def capi_on(self) -> bool:
+        return self.capi_enabled or self.features.capi
 
 
 def _expand_env(value: Any) -> Any:
