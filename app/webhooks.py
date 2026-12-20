@@ -21,13 +21,14 @@ import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
+from pydantic import BaseModel
 
-from app.attribution import AttributionInput, ingest_attribution_event
+from app.attribution import AttributionInput, hash_phone, ingest_attribution_event
 from app.collectors.meta import MetaClient
 from app.config import Project, Settings, load_projects, select_projects
 from app.notifier import send_message
@@ -207,11 +208,18 @@ def _parse_meta_time(value: Any) -> datetime:
     if isinstance(value, (int, float)) or (isinstance(value, str) and value.isdigit()):
         return datetime.fromtimestamp(int(value), tz=timezone.utc)
     if isinstance(value, str):
-        for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"):
+        text = value.strip()
+        if text:
             try:
-                return datetime.strptime(value, fmt)
+                dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+                return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
             except ValueError:
-                continue
+                pass
+            for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"):
+                try:
+                    return datetime.strptime(text, fmt)
+                except ValueError:
+                    continue
     return datetime.now(timezone.utc)
 
 
@@ -470,3 +478,78 @@ async def meta_receive_shared(request: Request):
     payload = _parse_payload(body, "application/json")
     by_page = {p.meta_page_id: p for p in load_projects(rt.settings) if p.meta_page_id}
     return await _handle_meta(rt, payload, lambda page_id: by_page.get(page_id or ""))
+
+
+# ------------------------------------------------------------------ WhatsApp / Instagram (из agent-web)
+
+class WaIgEventIn(BaseModel):
+    event_id: str
+    project_id: str | None = None
+    source: Literal["whatsapp", "instagram"]
+    event_type: Literal["inbound_message", "lead_captured"] = "inbound_message"
+    platform_user_id: str
+    phone: str | None = None
+    ad_id: str | None = None
+    campaign_id: str | None = None
+    ctwa_clid: str | None = None
+    source_id: str | None = None
+    timestamp: str | None = None
+    raw_referral: dict[str, Any] | None = None
+
+
+def _check_api_key(settings: Settings, request: Request) -> None:
+    if not settings.api_token:
+        raise HTTPException(status_code=403, detail="API_TOKEN не настроен")
+    provided = request.headers.get("x-api-key") or ""
+    if not provided or not hmac.compare_digest(provided.encode(), settings.api_token.encode()):
+        raise HTTPException(status_code=403, detail="Неверный X-API-Key")
+
+
+@router.post("/wa-ig/{project_id}")
+async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Request):
+    """Принимает события диалогов и рекламной атрибуции WhatsApp / Instagram из agent-web."""
+    rt = _rt(request)
+    _check_api_key(rt.settings, request)
+    project = _project(rt.settings, project_id)
+
+    external_id = f"{event.source}:{event.platform_user_id}"
+    created_at = _parse_meta_time(event.timestamp) if event.timestamp else datetime.now(timezone.utc)
+    raw_payload = {
+        "event_type": event.event_type,
+        "platform_user_id": event.platform_user_id,
+        "phone": event.phone,
+        "ctwa_clid": event.ctwa_clid,
+        "source_id": event.source_id,
+        "messaging_channel": event.source,
+        "raw_referral": event.raw_referral or {},
+    }
+
+    inserted = ingest_attribution_event(
+        rt.storage,
+        AttributionInput(
+            event_id=event.event_id,
+            project_id=project.project_id,
+            source=event.source,
+            external_id=external_id,
+            ad_id=event.ad_id,
+            campaign_id=event.campaign_id,
+            phone=event.phone,
+            created_at=created_at,
+            raw_payload=raw_payload,
+        ),
+    )
+
+    phone_updated = 0
+    if event.phone:
+        p_hash = hash_phone(event.phone)
+        if p_hash:
+            phone_updated = rt.storage.update_attribution_phone_hash(
+                project.project_id, external_id, p_hash
+            )
+
+    return {
+        "status": "ok" if inserted else "duplicate",
+        "event_id": event.event_id,
+        "project_id": project.project_id,
+        "phone_updated": phone_updated,
+    }

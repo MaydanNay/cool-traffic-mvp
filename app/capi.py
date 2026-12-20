@@ -48,6 +48,8 @@ def build_capi_payload(
     email_hash: str | None = None,
     fbc: str | None = None,
     fbp: str | None = None,
+    ctwa_clid: str | None = None,
+    messaging_channel: str | None = None,
     test_event_code: str | None = None,
 ) -> dict[str, Any]:
     """Собирает и валидирует payload события для Meta Graph API /{pixel_id}/events."""
@@ -65,20 +67,28 @@ def build_capi_payload(
         user_data["fbc"] = fbc
     if fbp:
         user_data["fbp"] = fbp
+    if ctwa_clid and ACTION_SOURCE_BY_ORIGIN.get(source, "other") == "business_messaging":
+        user_data["ctwa_clid"] = ctwa_clid
     if not user_data:
-        raise ValueError("user_data пуст: нужен хотя бы phone_hash, email_hash, fbc или fbp")
+        raise ValueError("user_data пуст: нужен хотя бы phone_hash, email_hash, fbc, fbp или ctwa_clid")
 
+    action_source = ACTION_SOURCE_BY_ORIGIN.get(source, "other")
     event_obj: dict[str, Any] = {
         "event_name": event_name,
         "event_time": event_time,
         "event_id": event_id,
-        "action_source": ACTION_SOURCE_BY_ORIGIN.get(source, "other"),
+        "action_source": action_source,
         "user_data": user_data,
         "custom_data": {
             "currency": (currency or "RUB").upper(),
             "value": round(float(value or 0.0), 2),
         },
     }
+    if action_source == "business_messaging":
+        channel = messaging_channel or (source if source in ("whatsapp", "instagram") else None)
+        if channel:
+            event_obj["messaging_channel"] = channel
+
     body: dict[str, Any] = {"data": [event_obj]}
     if test_event_code:
         body["test_event_code"] = test_event_code
@@ -101,6 +111,8 @@ async def send_capi_event(
     email_hash: str | None = None,
     fbc: str | None = None,
     fbp: str | None = None,
+    ctwa_clid: str | None = None,
+    messaging_channel: str | None = None,
     max_attempts: int = 3,
     backoff_base: float = 0.5,
 ) -> dict[str, Any]:
@@ -121,6 +133,8 @@ async def send_capi_event(
         email_hash=email_hash,
         fbc=fbc,
         fbp=fbp,
+        ctwa_clid=ctwa_clid,
+        messaging_channel=messaging_channel,
         test_event_code=project.capi_test_event_code,
     )
 
@@ -245,9 +259,11 @@ async def sync_capi(
             value = float(raw.get("value") or 0.0)
             currency = raw.get("currency") or project.currency
 
-            # Для CRM-оплаты обогащаем fbc/fbp/email_hash из сматченного лида
+            # Для CRM-оплаты обогащаем fbc/fbp/email_hash/ctwa_clid из сматченного лида
             fbc, fbp = ev.get("fbc"), ev.get("fbp")
             phone_hash, email_hash = ev.get("phone_hash"), ev.get("email_hash")
+            ctwa_clid = raw.get("ctwa_clid")
+            messaging_channel = raw.get("messaging_channel")
             if is_crm:
                 matched = match_conversion_to_lead(
                     storage,
@@ -260,6 +276,12 @@ async def sync_capi(
                     fbp = fbp or matched.get("fbp")
                     phone_hash = phone_hash or matched.get("phone_hash")
                     email_hash = email_hash or matched.get("email_hash")
+                    try:
+                        matched_raw = json.loads(matched.get("raw_payload_json") or "{}")
+                    except Exception:
+                        matched_raw = {}
+                    ctwa_clid = ctwa_clid or matched_raw.get("ctwa_clid")
+                    messaging_channel = messaging_channel or matched_raw.get("messaging_channel")
 
             try:
                 res = await send_capi_event(
@@ -277,6 +299,8 @@ async def sync_capi(
                     email_hash=email_hash,
                     fbc=fbc,
                     fbp=fbp,
+                    ctwa_clid=ctwa_clid,
+                    messaging_channel=messaging_channel,
                 )
                 st = res["status"]
                 if st == "sent":

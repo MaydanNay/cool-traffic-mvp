@@ -377,6 +377,44 @@ SCHEDULER_ENABLED=true
    ```
 5. В режиме `MOCK_MODE=false` и `DRY_RUN=false` события `Lead` / `Purchase` с хэшированным `user_data` (SHA-256) появятся во вкладке **Test Events** в течение нескольких секунд.
 
+### Мост атрибуции из `agent-web` (`POST /webhooks/wa-ig/{project_id}`)
+
+Вебхуки WhatsApp Cloud API и Instagram Messaging API в `agent-web` извлекают рекламные метаданные (`referral`, `ctwa_clid`, `ad_id`) и асинхронно отправляют нормализованное событие в `cool-traffic-mvp`.
+
+* **Эндпоинт:** `POST /webhooks/wa-ig/{project_id}`
+* **Обязательный заголовок:** `X-API-Key: <API_TOKEN>` (без заданного `API_TOKEN` или при несовпадении ключа эндпоинт возвращает `403`).
+* **Формат payload (JSON):**
+
+```json
+{
+  "event_id": "wa:wamid.123",
+  "project_id": "dental_msk",
+  "source": "whatsapp",
+  "event_type": "inbound_message",
+  "platform_user_id": "77011234567",
+  "phone": "77011234567",
+  "ad_id": "1202000000001",
+  "campaign_id": "camp_1",
+  "ctwa_clid": "ctwa_abc_999",
+  "source_id": "1202000000001",
+  "timestamp": "2026-12-21T00:00:00.000Z",
+  "raw_referral": { "source_type": "ad", "headline": "Скидка 20%" }
+}
+```
+
+* **Переменные окружения:**
+  * В `agent-web`:
+    * `COOL_TRAFFIC_URL` — базовый URL сервиса (например, `http://cool-traffic:8000`); если не задан, мост неактивен.
+    * `COOL_TRAFFIC_ENABLED` — временный глобальный тумблер (`false` / `0` отключает отправку без удаления URL). *Задел под следующий PR: переход с env-тумблера на per-tenant сущность `WorkspaceModule` (`workspace_id` + `module_key`).*
+    * `COOL_TRAFFIC_PROJECT_ID` — идентификатор проекта в `projects.yaml` (по умолчанию `default`).
+    * `COOL_TRAFFIC_API_KEY` — ключ, передаваемый в заголовке `X-API-Key`.
+  * В `cool-traffic-mvp`:
+    * `API_TOKEN` — серверный ключ для проверки `X-API-Key`.
+* **Идемпотентность и обогащение телефона:**
+  * Повторная доставка с тем же `event_id` возвращает `{"status": "duplicate"}` без дублирования в `attribution_events`.
+  * Если в первом событии (`inbound_message`) из Instagram телефона не было, а в последующем (`lead_captured`) телефон появился, `phone_hash` дозаписывается в предыдущие события того же диалога без перезатирания уже существующего значения.
+  * Для `whatsapp` / `instagram` CAPI-события формируются с `action_source="business_messaging"`, `messaging_channel` и `user_data.ctwa_clid`.
+
 ## Локальная разработка и тесты
 
 ```bash

@@ -16,7 +16,7 @@ from app.attribution import (
     ingest_attribution_event,
     match_conversion_to_lead,
 )
-from app.capi import send_capi_event
+from app.capi import build_capi_payload, send_capi_event
 from app.config import Project, Settings
 from app.main import app
 from app.storage import Storage
@@ -297,3 +297,139 @@ def test_capi_retries_and_idempotency(tmp_path):
     asyncio.run(_run())
     assert calls["n"] == 2
     assert st.get_delivery("p1", "ev-live-1")["status"] == "sent"
+
+
+def test_capi_business_messaging_payload_and_ctwa_clid():
+    payload = build_capi_payload(
+        event_id="wa:wamid.999",
+        event_name="Lead",
+        event_time=1734700000,
+        source="whatsapp",
+        currency="KZT",
+        value=0.0,
+        ctwa_clid="ctwa_xyz_123",
+    )
+    ev = payload["data"][0]
+    assert ev["action_source"] == "business_messaging"
+    assert ev["messaging_channel"] == "whatsapp"
+    assert ev["user_data"] == {"ctwa_clid": "ctwa_xyz_123"}
+
+
+def test_wa_ig_webhook_ingests_and_updates_phone_hash(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOCK_MODE", "true")
+    monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "state.db"))
+    monkeypatch.setenv("API_TOKEN", "test-api-key")
+
+    with TestClient(app) as c:
+        # Без X-API-Key -> 403
+        r_unauth = c.post(
+            "/webhooks/wa-ig/dental_msk",
+            json={
+                "event_id": "ig:mid.1",
+                "source": "instagram",
+                "event_type": "inbound_message",
+                "platform_user_id": "ig_usr_42",
+                "ad_id": "ad_777",
+                "ctwa_clid": "ctwa_ig_777",
+            },
+        )
+        assert r_unauth.status_code == 403
+
+        # 1. Входящее сообщение из IG с рекламой, но без телефона
+        r1 = c.post(
+            "/webhooks/wa-ig/dental_msk",
+            headers={"X-API-Key": "test-api-key"},
+            json={
+                "event_id": "ig:mid.1",
+                "source": "instagram",
+                "event_type": "inbound_message",
+                "platform_user_id": "ig_usr_42",
+                "ad_id": "ad_777",
+                "campaign_id": "camp_777",
+                "ctwa_clid": "ctwa_ig_777",
+                "timestamp": "2026-12-20T10:00:00Z",
+            },
+        )
+        assert r1.status_code == 200
+        assert r1.json()["status"] == "ok"
+
+        # Повторный ретрай того же event_id -> duplicate, число событий не растёт
+        r1_dup = c.post(
+            "/webhooks/wa-ig/dental_msk",
+            headers={"X-API-Key": "test-api-key"},
+            json={
+                "event_id": "ig:mid.1",
+                "source": "instagram",
+                "event_type": "inbound_message",
+                "platform_user_id": "ig_usr_42",
+                "ad_id": "ad_777",
+                "campaign_id": "camp_777",
+                "ctwa_clid": "ctwa_ig_777",
+                "timestamp": "2026-12-20T10:00:00Z",
+            },
+        )
+        assert r1_dup.status_code == 200
+        assert r1_dup.json()["status"] == "duplicate"
+        assert len(app.state.runtime.storage.list_attribution_events("dental_msk")) == 1
+
+        # 2. Последующее событие того же диалога уже с телефоном
+        r2 = c.post(
+            "/webhooks/wa-ig/dental_msk",
+            headers={"X-API-Key": "test-api-key"},
+            json={
+                "event_id": "ig:lead.1",
+                "source": "instagram",
+                "event_type": "lead_captured",
+                "platform_user_id": "ig_usr_42",
+                "phone": "+7 (999) 888-77-66",
+                "timestamp": "2026-12-20T10:05:00Z",
+            },
+        )
+        assert r2.status_code == 200
+        assert r2.json()["phone_updated"] >= 1
+
+        # 3. Повторное событие того же диалога без телефона или с другим телефоном не перезатирает phone_hash
+        r3 = c.post(
+            "/webhooks/wa-ig/dental_msk",
+            headers={"X-API-Key": "test-api-key"},
+            json={
+                "event_id": "ig:mid.2",
+                "source": "instagram",
+                "event_type": "inbound_message",
+                "platform_user_id": "ig_usr_42",
+                "phone": "+7 (999) 000-00-00",
+                "timestamp": "2026-12-20T10:06:00Z",
+            },
+        )
+        assert r3.status_code == 200
+        assert r3.json()["phone_updated"] == 0
+
+        # Проверяем, что исходное событие (с ad_id) теперь матчится по исходному телефону
+        st = app.state.runtime.storage
+        matched = match_conversion_to_lead(
+            st,
+            "dental_msk",
+            phone="89998887766",
+            deal_time=datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc),
+        )
+        assert matched is not None
+        assert matched["ad_id"] == "ad_777"
+        assert matched["event_id"] == "ig:mid.1"
+
+
+def test_wa_ig_webhook_rejects_when_api_token_missing(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOCK_MODE", "true")
+    monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "state.db"))
+    monkeypatch.delenv("API_TOKEN", raising=False)
+
+    with TestClient(app) as c:
+        r = c.post(
+            "/webhooks/wa-ig/dental_msk",
+            json={
+                "event_id": "wa:1",
+                "source": "whatsapp",
+                "event_type": "inbound_message",
+                "platform_user_id": "77011234567",
+            },
+        )
+        assert r.status_code == 403
