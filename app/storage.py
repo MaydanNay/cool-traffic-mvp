@@ -55,6 +55,55 @@ CREATE TABLE IF NOT EXISTS ui_settings (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS attribution_events (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id         TEXT NOT NULL UNIQUE,
+    project_id       TEXT NOT NULL,
+    source           TEXT NOT NULL,
+    external_id      TEXT,
+    ad_id            TEXT,
+    campaign_id      TEXT,
+    fbclid           TEXT,
+    fbc              TEXT,
+    fbp              TEXT,
+    phone_hash       TEXT,
+    email_hash       TEXT,
+    spend            REAL NOT NULL DEFAULT 0,
+    raw_payload_json TEXT NOT NULL,
+    created_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attr_phone ON attribution_events(project_id, phone_hash, created_at);
+CREATE INDEX IF NOT EXISTS idx_attr_ext ON attribution_events(project_id, external_id);
+
+CREATE TABLE IF NOT EXISTS conversion_deliveries (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_id   TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    event_name TEXT NOT NULL,
+    value      REAL NOT NULL DEFAULT 0,
+    currency   TEXT NOT NULL,
+    status     TEXT NOT NULL,
+    attempts   INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT,
+    updated_at TEXT NOT NULL,
+    UNIQUE (event_id, project_id)
+);
+
+CREATE TABLE IF NOT EXISTS onboarding_runs (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    brief_id          TEXT NOT NULL UNIQUE,
+    project_id        TEXT NOT NULL,
+    client_name       TEXT NOT NULL,
+    status            TEXT NOT NULL,
+    drive_folder_id   TEXT,
+    sheet_id          TEXT,
+    telegram_topic_id TEXT,
+    tasks_json        TEXT NOT NULL,
+    yaml_snippet      TEXT,
+    error             TEXT,
+    created_at        TEXT NOT NULL
+);
 """
 
 
@@ -229,3 +278,181 @@ class Storage:
                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (k, json.dumps(v, ensure_ascii=False)),
                 )
+
+    # ------------------------------------------------------------ attribution & CAPI
+    def record_attribution_event(
+        self,
+        *,
+        event_id: str,
+        project_id: str,
+        source: str,
+        external_id: str | None = None,
+        ad_id: str | None = None,
+        campaign_id: str | None = None,
+        fbclid: str | None = None,
+        fbc: str | None = None,
+        fbp: str | None = None,
+        phone_hash: str | None = None,
+        email_hash: str | None = None,
+        spend: float = 0.0,
+        raw_payload: dict[str, Any] | None = None,
+        created_at: str | None = None,
+    ) -> bool:
+        """Сохраняет событие атрибуции. Возвращает False при дубле event_id."""
+        _, rowcount = self._exec(
+            """INSERT OR IGNORE INTO attribution_events(
+                event_id, project_id, source, external_id, ad_id, campaign_id,
+                fbclid, fbc, fbp, phone_hash, email_hash, spend, raw_payload_json, created_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                event_id,
+                project_id,
+                source,
+                external_id,
+                ad_id,
+                campaign_id,
+                fbclid,
+                fbc,
+                fbp,
+                phone_hash,
+                email_hash,
+                float(spend or 0.0),
+                json.dumps(raw_payload or {}, ensure_ascii=False),
+                created_at or _iso(utcnow()),
+            ),
+        )
+        return rowcount == 1
+
+    def find_attribution_by_external_id(self, project_id: str, external_id: str) -> dict | None:
+        rows = self._query(
+            "SELECT * FROM attribution_events WHERE project_id=? AND external_id=? ORDER BY id ASC LIMIT 1",
+            (project_id, external_id),
+        )
+        return dict(rows[0]) if rows else None
+
+    def find_attribution_by_phone_hash(
+        self, project_id: str, phone_hash: str, since_iso: str, until_iso: str
+    ) -> dict | None:
+        rows = self._query(
+            """SELECT * FROM attribution_events
+               WHERE project_id=? AND phone_hash=? AND source != 'crm'
+                 AND created_at >= ? AND created_at <= ?
+               ORDER BY created_at DESC, id DESC LIMIT 1""",
+            (project_id, phone_hash, since_iso, until_iso),
+        )
+        return dict(rows[0]) if rows else None
+
+    def list_attribution_events(self, project_id: str | None = None) -> list[dict]:
+        if project_id:
+            rows = self._query(
+                "SELECT * FROM attribution_events WHERE project_id=? ORDER BY id ASC", (project_id,)
+            )
+        else:
+            rows = self._query("SELECT * FROM attribution_events ORDER BY id ASC")
+        return [dict(r) for r in rows]
+
+    def get_delivery(self, project_id: str, event_id: str) -> dict | None:
+        rows = self._query(
+            "SELECT * FROM conversion_deliveries WHERE project_id=? AND event_id=?",
+            (project_id, event_id),
+        )
+        return dict(rows[0]) if rows else None
+
+    def upsert_delivery(
+        self,
+        *,
+        event_id: str,
+        project_id: str,
+        event_name: str,
+        value: float,
+        currency: str,
+        status: str,
+        attempts: int,
+        last_error: str | None = None,
+    ) -> None:
+        """Создаёт или обновляет запись о доставке конверсии в Meta CAPI."""
+        self._exec(
+            """INSERT INTO conversion_deliveries(
+                event_id, project_id, event_name, value, currency, status, attempts, last_error, updated_at
+            ) VALUES (?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(event_id, project_id) DO UPDATE SET
+                event_name=excluded.event_name,
+                value=excluded.value,
+                currency=excluded.currency,
+                status=excluded.status,
+                attempts=excluded.attempts,
+                last_error=excluded.last_error,
+                updated_at=excluded.updated_at""",
+            (
+                event_id,
+                project_id,
+                event_name,
+                float(value or 0.0),
+                currency,
+                status,
+                attempts,
+                last_error,
+                _iso(utcnow()),
+            ),
+        )
+
+    def list_deliveries(self, project_id: str | None = None) -> list[dict]:
+        if project_id:
+            rows = self._query(
+                "SELECT * FROM conversion_deliveries WHERE project_id=? ORDER BY id ASC", (project_id,)
+            )
+        else:
+            rows = self._query("SELECT * FROM conversion_deliveries ORDER BY id ASC")
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------ onboarding
+    def get_onboarding_run(self, brief_id: str) -> dict | None:
+        rows = self._query("SELECT * FROM onboarding_runs WHERE brief_id=?", (brief_id,))
+        return dict(rows[0]) if rows else None
+
+    def save_onboarding_run(
+        self,
+        *,
+        brief_id: str,
+        project_id: str,
+        client_name: str,
+        status: str,
+        drive_folder_id: str | None,
+        sheet_id: str | None,
+        telegram_topic_id: str | None,
+        tasks: list[str],
+        yaml_snippet: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Сохраняет результат онбординга по brief_id."""
+        self._exec(
+            """INSERT INTO onboarding_runs(
+                brief_id, project_id, client_name, status, drive_folder_id, sheet_id,
+                telegram_topic_id, tasks_json, yaml_snippet, error, created_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(brief_id) DO UPDATE SET
+                status=excluded.status,
+                drive_folder_id=excluded.drive_folder_id,
+                sheet_id=excluded.sheet_id,
+                telegram_topic_id=excluded.telegram_topic_id,
+                tasks_json=excluded.tasks_json,
+                yaml_snippet=excluded.yaml_snippet,
+                error=excluded.error""",
+            (
+                brief_id,
+                project_id,
+                client_name,
+                status,
+                drive_folder_id,
+                sheet_id,
+                telegram_topic_id,
+                json.dumps(tasks, ensure_ascii=False),
+                yaml_snippet,
+                error,
+                _iso(utcnow()),
+            ),
+        )
+
+    def list_onboarding_runs(self, limit: int = 20) -> list[dict]:
+        rows = self._query("SELECT * FROM onboarding_runs ORDER BY id DESC LIMIT ?", (limit,))
+        return [dict(r) for r in rows]

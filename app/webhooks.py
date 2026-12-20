@@ -27,6 +27,7 @@ from urllib.parse import parse_qsl
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from app.attribution import AttributionInput, ingest_attribution_event
 from app.collectors.meta import MetaClient
 from app.config import Project, Settings, load_projects, select_projects
 from app.notifier import send_message
@@ -300,6 +301,24 @@ async def process_lead(
     except Exception as e:  # лид уже в таблице — не роняем вебхук из-за Telegram
         log.error("Лид %s/%s записан, но Telegram не отправлен: %s", pid, external_id, e)
         telegram = "failed"
+    if project.attribution_on:
+        try:
+            src = "meta_leadgen" if (external_id.startswith("meta:") or lead.source == "Meta Lead Ads") else "web"
+            ingest_attribution_event(
+                storage,
+                AttributionInput(
+                    event_id=f"lead:{pid}:{external_id}",
+                    project_id=pid,
+                    source=src,
+                    external_id=external_id,
+                    fbclid=lead.fbclid or None,
+                    phone=lead.phone or None,
+                    created_at=lead.created_at,
+                    raw_payload=lead.to_row(settings),
+                ),
+            )
+        except Exception as e:
+            log.warning("Атрибуция %s/%s не записана: %s", pid, external_id, e)
     log.info("Лид %s/%s записан в «%s», строка %s", pid, external_id, project.leads_sheet_tab_name, row)
     return {"status": "ok", "external_id": external_id, "row": row, "telegram": telegram}
 

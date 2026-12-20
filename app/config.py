@@ -73,6 +73,14 @@ class Settings(BaseModel):
     alert_cooldown_hours: float = 6
     alert_critical_cooldown_hours: float = 2
 
+    # ---- онбординг
+    onboarding_webhook_secret: str | None = None
+    drive_root_folder_id: str | None = None
+    rnp_template_sheet_id: str | None = None
+    google_share_emails: str | None = None
+    telegram_forum_group_id: str | None = None
+    telegram_admin_chat_id: str | None = None
+
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
@@ -108,6 +116,12 @@ def load_settings() -> Settings:
         report_cron=_env_str("REPORT_CRON", "0 9 * * mon"),
         alert_cooldown_hours=_env_float("ALERT_COOLDOWN_HOURS", 6),
         alert_critical_cooldown_hours=_env_float("ALERT_CRITICAL_COOLDOWN_HOURS", 2),
+        onboarding_webhook_secret=_env_str("ONBOARDING_WEBHOOK_SECRET"),
+        drive_root_folder_id=_env_str("DRIVE_ROOT_FOLDER_ID"),
+        rnp_template_sheet_id=_env_str("RNP_TEMPLATE_SHEET_ID"),
+        google_share_emails=_env_str("GOOGLE_SHARE_EMAILS"),
+        telegram_forum_group_id=_env_str("TELEGRAM_FORUM_GROUP_ID"),
+        telegram_admin_chat_id=_env_str("TELEGRAM_ADMIN_CHAT_ID"),
     )
 
 
@@ -145,6 +159,8 @@ class Features(BaseModel):
     alerts: bool = True
     weekly_report: bool = True
     leads_webhook: bool = True
+    attribution: bool = Field(default=False, exclude=True)
+    capi: bool = Field(default=False, exclude=True)
 
     def enabled_list(self) -> list[str]:
         return [name for name in FEATURE_NAMES if getattr(self, name)]
@@ -181,6 +197,13 @@ class Project(BaseModel):
     meta_page_id: str | None = None  # ID страницы — для общего вебхука /webhooks/meta
     meta_page_access_token: str | None = None  # токен для чтения лидов (иначе META_ACCESS_TOKEN)
 
+    # ---- сквозная аналитика и Meta CAPI
+    meta_pixel_id: str | None = None
+    capi_access_token: str | None = None
+    capi_test_event_code: str | None = None
+    attribution_enabled: bool = False
+    capi_enabled: bool = False
+
     alert_rules: AlertRules = Field(default_factory=AlertRules)
     features: Features = Field(default_factory=Features)
 
@@ -195,7 +218,7 @@ class Project(BaseModel):
         v = str(v).strip()
         return v[4:] if v.startswith("act_") else v
 
-    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", mode="before")
+    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", "meta_pixel_id", mode="before")
     @classmethod
     def _to_str(cls, v: Any) -> Any:
         return None if v is None else str(v)
@@ -216,6 +239,17 @@ class Project(BaseModel):
 
     def chat_id(self, settings: Settings) -> str | None:
         return self.telegram_chat_id or settings.telegram_default_chat_id
+
+    def capi_token(self, settings: Settings) -> str | None:
+        return self.capi_access_token or self.meta_access_token or settings.meta_access_token
+
+    @property
+    def attribution_on(self) -> bool:
+        return self.attribution_enabled or self.features.attribution
+
+    @property
+    def capi_on(self) -> bool:
+        return self.capi_enabled or self.features.capi
 
 
 def _expand_env(value: Any) -> Any:
