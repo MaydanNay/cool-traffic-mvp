@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Awaitable, Callable
+from zoneinfo import ZoneInfo
 
 import httpx
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -15,6 +16,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel, Field
 
 from app import alerts, reporter, rnp
 from app.config import FEATURE_NAMES, Settings, load_projects, load_settings, select_projects
@@ -152,11 +154,17 @@ async def lifespan(app: FastAPI):
         if not settings.meta_app_secret and any(p.features.leads_webhook for p in projects):
             log.warning("META_APP_SECRET не задан: подпись вебхуков Meta (X-Hub-Signature-256) не проверяется.")
     runtime = Runtime(settings)
+    saved = runtime.storage.get_ui_settings()
+    if saved:
+        allowed = ("timezone", "rnp_cron", "alerts_interval_minutes", "report_cron", "telegram_default_chat_id")
+        updates = {k: v for k, v in saved.items() if k in allowed}
+        if updates:
+            runtime.settings = runtime.settings.model_copy(update=updates)
     runtime.storage.mark_stale_runs()
-    if settings.scheduler_enabled:
+    if runtime.settings.scheduler_enabled:
         runtime.start_scheduler()
-    log.info("Cool Traffic MVP запущен: MOCK_MODE=%s DRY_RUN=%s TZ=%s", settings.mock_mode, settings.dry_run,
-             settings.timezone)
+    log.info("Cool Traffic MVP запущен: MOCK_MODE=%s DRY_RUN=%s TZ=%s", runtime.settings.mock_mode,
+             runtime.settings.dry_run, runtime.settings.timezone)
     app.state.runtime = runtime
     try:
         yield
@@ -288,6 +296,112 @@ async def projects(rt: Runtime = Depends(get_runtime)):
             "mock_profile": p.mock_profile if rt.settings.mock_mode else None,
         })
     return out
+
+
+class SettingsUpdate(BaseModel):
+    """Параметры времени, часового пояса и Telegram, настраиваемые из UI."""
+    timezone: str
+    rnp_cron: str
+    alerts_interval_minutes: int = Field(ge=1, le=1440)
+    report_cron: str
+    telegram_default_chat_id: str | None = None
+
+
+class TelegramTestRequest(BaseModel):
+    chat_id: str | None = None
+
+
+@app.get("/settings", dependencies=[Depends(require_token)])
+async def get_settings(rt: Runtime = Depends(get_runtime)) -> dict:
+    """Текущие настройки часового пояса, расписания и Telegram."""
+    s = rt.settings
+    return {
+        "timezone": s.timezone,
+        "rnp_cron": s.rnp_cron,
+        "alerts_interval_minutes": s.alerts_interval_minutes,
+        "report_cron": s.report_cron,
+        "scheduler_enabled": s.scheduler_enabled,
+        "telegram_default_chat_id": s.telegram_default_chat_id or "",
+        "telegram_token_set": bool(s.telegram_bot_token),
+    }
+
+
+@app.post("/settings", dependencies=[Depends(require_token)])
+async def update_settings(payload: SettingsUpdate, rt: Runtime = Depends(get_runtime)) -> dict:
+    """Обновляет часовой пояс, расписание задач и chat_id по умолчанию."""
+    try:
+        tz = ZoneInfo(payload.timezone)
+    except Exception:
+        raise HTTPException(status_code=422, detail=f"Неизвестный часовой пояс: {payload.timezone}")
+    try:
+        CronTrigger.from_crontab(payload.rnp_cron, timezone=tz)
+        CronTrigger.from_crontab(payload.report_cron, timezone=tz)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"Некорректное расписание cron: {e}")
+
+    chat_id = (payload.telegram_default_chat_id or "").strip() or None
+    updates = {
+        "timezone": payload.timezone,
+        "rnp_cron": payload.rnp_cron,
+        "alerts_interval_minutes": payload.alerts_interval_minutes,
+        "report_cron": payload.report_cron,
+        "telegram_default_chat_id": chat_id,
+    }
+    rt.settings = rt.settings.model_copy(update=updates)
+    rt.storage.save_ui_settings(updates)
+    if rt.scheduler:
+        rt.scheduler.shutdown(wait=False)
+        rt.scheduler = None
+    if rt.settings.scheduler_enabled:
+        rt.start_scheduler()
+    return {
+        **updates,
+        "telegram_default_chat_id": chat_id or "",
+        "scheduler_enabled": rt.settings.scheduler_enabled,
+        "telegram_token_set": bool(rt.settings.telegram_bot_token),
+    }
+
+
+@app.get("/telegram/info", dependencies=[Depends(require_token)])
+async def telegram_info(rt: Runtime = Depends(get_runtime)) -> dict:
+    """Проверяет подключённого Telegram-бота через getMe."""
+    token = rt.settings.telegram_bot_token
+    if not token:
+        return {"configured": False}
+    try:
+        r = await rt.http.get(f"https://api.telegram.org/bot{token}/getMe", timeout=10)
+        data = r.json()
+        if r.status_code == 200 and data.get("ok"):
+            bot = data["result"]
+            return {"configured": True, "ok": True, "username": bot.get("username"), "first_name": bot.get("first_name")}
+        return {"configured": True, "ok": False, "error": data.get("description") or f"HTTP {r.status_code}"}
+    except Exception as e:
+        return {"configured": True, "ok": False, "error": f"{type(e).__name__}: ошибка соединения с Telegram API"}
+
+
+@app.post("/telegram/test", dependencies=[Depends(require_token)])
+async def telegram_test(payload: TelegramTestRequest, rt: Runtime = Depends(get_runtime)) -> dict:
+    """Отправляет тестовое сообщение в Telegram для проверки прав бота и chat_id."""
+    token = rt.settings.telegram_bot_token
+    if not token:
+        raise HTTPException(status_code=422, detail="TELEGRAM_BOT_TOKEN не задан в .env")
+    chat_id = (payload.chat_id or rt.settings.telegram_default_chat_id or "").strip()
+    if not chat_id:
+        raise HTTPException(status_code=422, detail="Укажите chat_id")
+    try:
+        r = await rt.http.post(
+            f"https://api.telegram.org/bot{token}/sendMessage",
+            json={"chat_id": chat_id, "text": "Cool Traffic: тестовое сообщение (бот подключён)"},
+            timeout=10,
+        )
+        data = r.json()
+        if r.status_code == 200 and data.get("ok"):
+            return {"ok": True, "chat_id": chat_id}
+        raise HTTPException(status_code=400, detail=data.get("description") or f"Telegram API {r.status_code}")
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"{type(e).__name__}: ошибка соединения с Telegram API")
 
 
 @app.get("/", include_in_schema=False)

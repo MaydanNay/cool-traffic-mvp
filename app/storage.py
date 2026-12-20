@@ -50,6 +50,11 @@ CREATE TABLE IF NOT EXISTS outbox (
     text       TEXT NOT NULL,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ui_settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 """
 
 
@@ -202,3 +207,25 @@ class Storage:
     def recent_outbox(self, limit: int = 20) -> list[dict]:
         rows = self._query("SELECT * FROM outbox ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------ ui_settings
+    def get_ui_settings(self) -> dict[str, Any]:
+        """Возвращает сохранённые в UI настройки времени и часового пояса."""
+        rows = self._query("SELECT key, value FROM ui_settings")
+        out: dict[str, Any] = {}
+        for r in rows:
+            try:
+                out[r["key"]] = json.loads(r["value"])
+            except Exception:
+                out[r["key"]] = r["value"]
+        return out
+
+    def save_ui_settings(self, values: dict[str, Any]) -> None:
+        """Сохраняет настройки времени и часового пояса в SQLite."""
+        with self._lock, closing(self._conn()) as conn, conn:
+            for k, v in values.items():
+                conn.execute(
+                    "INSERT INTO ui_settings(key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                    (k, json.dumps(v, ensure_ascii=False)),
+                )

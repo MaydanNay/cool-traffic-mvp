@@ -4,36 +4,85 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cool Traffic — панель</title>
+<script>
+  if (localStorage.getItem("ct_theme") === "dark") {
+    document.documentElement.setAttribute("data-theme", "dark");
+  }
+</script>
 <style>
   :root {
+    color-scheme: light;
     --bg: #f5f6f8; --card: #ffffff; --ink: #16181d; --muted: #6b7280; --line: #e5e7eb;
     --accent: #2f5bea; --accent-ink: #ffffff;
     --ok: #15803d; --ok-bg: #dcfce7; --warn: #b45309; --warn-bg: #fef3c7;
     --err: #b91c1c; --err-bg: #fee2e2; --info: #1d4ed8; --info-bg: #dbeafe; --gray-bg: #f1f2f4;
+    --shadow: 0 10px 25px rgba(0, 0, 0, .12);
     --radius: 10px; --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0f1115; --card: #171a21; --ink: #e8eaee; --muted: #9aa1ad; --line: #2a2f39;
-      --accent: #5b7cff; --ok: #4ade80; --ok-bg: #12301f; --warn: #fbbf24; --warn-bg: #3a2c0b;
-      --err: #f87171; --err-bg: #3b1414; --info: #93c5fd; --info-bg: #13254a; --gray-bg: #222631;
-    }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #000000; --card: #0e0e0e; --ink: #ffffff; --muted: #9a9a9a; --line: #262626;
+    --accent: #ffffff; --accent-ink: #000000;
+    --ok: #ffffff; --ok-bg: #222222; --warn: #e5e5e5; --warn-bg: #1b1b1b;
+    --err: #000000; --err-bg: #ffffff; --info: #d4d4d4; --info-bg: #1a1a1a; --gray-bg: #171717;
+    --shadow: 0 12px 30px rgba(0, 0, 0, .75);
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink);
          font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-  header { background: var(--card); border-bottom: 1px solid var(--line); }
-  @media (min-width: 981px) { header { position: sticky; top: 0; z-index: 5; } }
-  .bar { max-width: 1240px; margin: 0 auto; padding: 12px 20px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+  .app-shell { display: flex; min-height: 100vh; }
+  aside.sidebar {
+    width: 244px; flex: 0 0 244px; background: var(--card); border-right: 1px solid var(--line);
+    padding: 18px 12px; display: flex; flex-direction: column; gap: 18px;
+    position: sticky; top: 0; height: 100vh; overflow-y: auto;
+  }
+  .brand-block { padding: 2px 10px 12px; border-bottom: 1px solid var(--line); }
   .brand { font-weight: 700; font-size: 16px; letter-spacing: -.01em; }
-  .brand small { font-weight: 400; color: var(--muted); margin-left: 6px; }
+  .brand-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .nav { display: flex; flex-direction: column; gap: 4px; }
+  .nav-btn {
+    width: 100%; border: 0; background: transparent; color: var(--muted);
+    border-radius: 8px; padding: 9px 10px; font: inherit; font-weight: 500;
+    display: flex; align-items: center; gap: 10px; text-align: left; cursor: pointer;
+    transition: background-color .12s ease, color .12s ease;
+  }
+  .nav-btn:hover { background: var(--gray-bg); color: var(--ink); }
+  .nav-btn[aria-selected="true"] { background: var(--gray-bg); color: var(--ink); font-weight: 600; }
+  .nav-btn svg { flex: 0 0 auto; }
+  .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-count {
+    font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+    background: var(--bg); color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .nav-btn[aria-selected="true"] .nav-count { background: var(--accent); color: var(--accent-ink); }
+
+  .workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  header { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  .bar { max-width: 1240px; margin: 0 auto; padding: 11px 24px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .view-title { font-weight: 700; font-size: 16px; margin: 0; }
   .spacer { flex: 1; }
-  main { max-width: 1240px; margin: 0 auto; padding: 20px; display: grid; gap: 20px; }
+  main { max-width: 1240px; width: 100%; margin: 0 auto; padding: 20px 24px; display: grid; gap: 20px; }
   h2 { font-size: 15px; margin: 0 0 12px; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; min-width: 0; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
   .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
   .grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
-  @media (max-width: 980px) { .grid3, .grid2 { grid-template-columns: 1fr; } }
+  @media (max-width: 1100px) { .grid4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 900px) {
+    .app-shell { flex-direction: column; }
+    aside.sidebar { width: 100%; height: auto; position: static; border-right: 0; border-bottom: 1px solid var(--line); padding: 12px 16px; gap: 10px; }
+    .brand-block { padding: 0 0 8px; }
+    .nav { flex-direction: row; overflow-x: auto; padding-bottom: 2px; }
+    .nav-btn { width: auto; flex: 0 0 auto; }
+    .bar, main { padding-left: 16px; padding-right: 16px; }
+    .grid3, .grid2, .grid4 { grid-template-columns: 1fr; }
+  }
+  .stat-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .stat-val { font-size: 24px; font-weight: 700; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .stat-sub { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .ov-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .ov-row:first-child { border-top: 0; padding-top: 0; }
+  .ov-row:last-child { padding-bottom: 0; }
   .job h3 { margin: 0; font-size: 15px; }
   .job p.desc { margin: 4px 0 12px; color: var(--muted); font-size: 13px; }
   .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; margin-bottom: 12px; }
@@ -74,98 +123,338 @@
   .project-block h4 { margin: 0 0 6px; font-size: 14px; }
   details summary { cursor: pointer; color: var(--accent); font-size: 13px; }
   tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--gray-bg); }
+  :root[data-theme="dark"] a { color: var(--ink); }
+  :root[data-theme="dark"] .pill.warning,
+  :root[data-theme="dark"] .pill.partial,
+  :root[data-theme="dark"] .pill.degraded { border: 1px solid #525252; }
+  :root[data-theme="dark"] .pill.ok,
+  :root[data-theme="dark"] .pill.sent { border: 1px solid #404040; }
+
+  /* Кастомные дропдауны в стиле интерфейса */
+  .ct-select { position: relative; display: inline-block; }
+  .ct-select-btn {
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 8px;
+    width: 100%; min-width: 120px; text-align: left;
+    background: var(--card); color: var(--ink); border: 1px solid var(--line);
+    border-radius: 7px; padding: 6px 10px; font: inherit; cursor: pointer;
+    transition: border-color .15s ease, background-color .15s ease;
+  }
+  .ct-select-btn:hover { background: var(--gray-bg); }
+  .ct-select-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .ct-select-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ct-select-arrow { width: 14px; height: 14px; flex: 0 0 auto; color: var(--muted); transition: transform .15s ease; }
+  .ct-select.open .ct-select-arrow { transform: rotate(180deg); color: var(--ink); }
+  .ct-select-menu {
+    position: absolute; top: calc(100% + 4px); right: 0; min-width: 100%; width: max-content; max-width: 320px;
+    max-height: 280px; overflow-y: auto; z-index: 40;
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+    padding: 4px; box-shadow: var(--shadow); display: none;
+  }
+  .ct-select.open .ct-select-menu { display: block; }
+  .ct-select-opt {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    width: 100%; border: 0; background: transparent; color: var(--ink);
+    text-align: left; padding: 7px 10px; border-radius: 6px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .ct-select-opt:hover, .ct-select-opt:focus-visible { background: var(--gray-bg); outline: none; }
+  .ct-select-opt[aria-selected="true"] { background: var(--gray-bg); font-weight: 600; }
+  .ct-select-check { font-size: 12px; color: var(--accent); flex: 0 0 auto; }
+  .ct-select--project .ct-select-btn { min-width: 200px; max-width: 270px; }
+  .ct-select--kind .ct-select-btn { min-width: 118px; }
+
+  /* Табы */
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: -4px 0 16px; flex-wrap: wrap; }
+  .tab-btn {
+    border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent;
+    color: var(--muted); padding: 8px 12px 10px; font-weight: 500;
+    display: inline-flex; align-items: center; gap: 7px; margin-bottom: -1px;
+  }
+  .tab-btn:hover { color: var(--ink); }
+  .tab-btn[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  .tab-count {
+    font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+    background: var(--gray-bg); color: var(--muted); font-variant-numeric: tabular-nums;
+  }
+  .tab-btn[aria-selected="true"] .tab-count { background: var(--accent); color: var(--accent-ink); }
+  .icon-btn {
+    width: 34px; height: 34px; padding: 0; border-radius: 999px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .icon-btn:hover { background: var(--gray-bg); }
+  .inline-icon { width: 14px; height: 14px; vertical-align: -2px; margin-right: 5px; flex: 0 0 auto; }
+
+  /* Модалка настроек */
+  .modal-backdrop {
+    position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .45);
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  :root[data-theme="dark"] .modal-backdrop { background: rgba(0, 0, 0, .72); }
+  .modal {
+    width: 100%; max-width: 440px; background: var(--card); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow);
+  }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+  .modal-head h2 { margin: 0; }
+  .form-grid { display: grid; gap: 12px; }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .modal .ct-select { width: 100%; }
+  .modal .ct-select-btn { width: 100%; min-width: 0; }
+  .modal .ct-select-menu { left: 0; right: auto; width: 100%; max-width: none; }
+  .theme-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .theme-opt {
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line);
+    background: var(--card); color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .theme-opt:hover { color: var(--ink); background: var(--gray-bg); }
+  .theme-opt[aria-pressed="true"] {
+    background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600;
+  }
 </style>
 </head>
 <body>
-<header>
-  <div class="bar">
-    <div class="brand">Cool Traffic<small>РНП · Алерты · Отчёты</small></div>
-    <span id="health-pill" class="pill muted-pill">…</span>
-    <span id="mode-pills" class="chips"></span>
-    <span class="spacer"></span>
-    <label class="field" style="flex-direction:row;align-items:center;gap:6px">Проект
-      <select id="project-filter"><option value="">Все проекты</option></select>
-    </label>
-    <button id="key-btn" title="Ключ API (X-API-Key)">🔑 Ключ</button>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand-block">
+      <div class="brand">Cool Traffic</div>
+      <div class="brand-sub">РНП · Алерты · Отчёты</div>
+    </div>
+    <nav class="nav" role="tablist" aria-label="Разделы панели">
+      <button class="nav-btn" type="button" role="tab" data-view="overview" aria-selected="true">
+        <span class="nav-ico" data-ico="overview"></span>
+        <span class="nav-label">Обзор</span>
+      </button>
+      <button class="nav-btn" type="button" role="tab" data-view="jobs" aria-selected="false">
+        <span class="nav-ico" data-ico="jobs"></span>
+        <span class="nav-label">Задачи</span>
+      </button>
+      <button class="nav-btn" type="button" role="tab" data-view="runs" aria-selected="false">
+        <span class="nav-ico" data-ico="runs"></span>
+        <span class="nav-label">История запусков</span>
+        <span class="nav-count" data-count="runs">0</span>
+      </button>
+      <button class="nav-btn" type="button" role="tab" data-view="outbox" aria-selected="false">
+        <span class="nav-ico" data-ico="outbox"></span>
+        <span class="nav-label">Сообщения</span>
+        <span class="nav-count" data-count="outbox">0</span>
+      </button>
+      <button class="nav-btn" type="button" role="tab" data-view="projects" aria-selected="false">
+        <span class="nav-ico" data-ico="projects"></span>
+        <span class="nav-label">Проекты</span>
+        <span class="nav-count" data-count="projects">0</span>
+      </button>
+    </nav>
+  </aside>
+
+  <div class="workspace">
+    <header>
+      <div class="bar">
+        <h1 class="view-title" id="view-title">Обзор</h1>
+        <span class="spacer"></span>
+        <label class="field" style="flex-direction:row;align-items:center;gap:6px">Проект
+          <select id="project-filter" data-select-class="ct-select--project"><option value="">Все проекты</option></select>
+        </label>
+        <button id="settings-btn" class="icon-btn" type="button" title="Настройки" aria-label="Настройки"></button>
+      </div>
+    </header>
+
+    <main>
+      <div id="global-error" class="notice error hidden"></div>
+
+      <section class="view-panel" data-panel="overview" style="display:grid;gap:20px">
+        <div class="grid4">
+          <div class="card">
+            <div class="stat-label">Активные проекты</div>
+            <div class="stat-val" id="ov-projects-val">—</div>
+            <div class="stat-sub" id="ov-projects-sub">Загрузка…</div>
+          </div>
+          <div class="card">
+            <div class="stat-label">Запуски (последние 25)</div>
+            <div class="stat-val" id="ov-runs-val">—</div>
+            <div class="stat-sub" id="ov-runs-sub">Загрузка…</div>
+          </div>
+          <div class="card">
+            <div class="stat-label">Сообщения в Telegram</div>
+            <div class="stat-val" id="ov-outbox-val">—</div>
+            <div class="stat-sub" id="ov-outbox-sub">Загрузка…</div>
+          </div>
+          <div class="card">
+            <div class="stat-label">Ближайший запуск</div>
+            <div class="stat-val" id="ov-next-val" style="font-size:20px">—</div>
+            <div class="stat-sub" id="ov-next-sub">Планировщик…</div>
+          </div>
+        </div>
+
+        <div class="grid2">
+          <div class="card">
+            <div class="controls" style="justify-content:space-between;margin-bottom:12px">
+              <h2 style="margin:0">Расписание и статус задач</h2>
+              <button type="button" class="link" data-jump="jobs">К задачам →</button>
+            </div>
+            <div id="overview-jobs" class="muted">Загрузка…</div>
+          </div>
+          <div class="card">
+            <div class="controls" style="justify-content:space-between;margin-bottom:12px">
+              <h2 style="margin:0">Последние события</h2>
+              <button type="button" class="link" data-jump="runs">Вся история →</button>
+            </div>
+            <div id="overview-activity" class="muted">Загрузка…</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="view-panel hidden" data-panel="jobs" style="display:grid;gap:20px">
+        <div class="grid3">
+          <div class="card job" data-job="rnp">
+            <h3>Автозаполнение РНП</h3>
+            <p class="desc">Meta + CRM → строки листа «РНП» в Google Sheets. Без даты пересинхронизирует последние дни до вчера.</p>
+            <dl class="kv"><dt>Следующий запуск</dt><dd data-next>—</dd><dt>Последний</dt><dd data-last>—</dd></dl>
+            <div class="controls">
+              <label class="field">Дата (необязательно)<input type="date" id="rnp-date"></label>
+              <button class="primary" data-run="rnp" style="align-self:flex-end">Запустить синк</button>
+            </div>
+          </div>
+          <div class="card job" data-job="alerts">
+            <h3>Алерты в Telegram</h3>
+            <p class="desc">CPL, бюджет, баны, отклонённые объявления, «нет лидов». Повторы в пределах cooldown не отправляются.</p>
+            <dl class="kv"><dt>Следующий запуск</dt><dd data-next>—</dd><dt>Последний</dt><dd data-last>—</dd></dl>
+            <div class="controls">
+              <button class="primary" data-run="alerts">Проверить алерты</button>
+            </div>
+          </div>
+          <div class="card job" data-job="report">
+            <h3>Недельный отчёт</h3>
+            <p class="desc">7 дней против предыдущих 7 из листа РНП → выводы LLM → черновик в Telegram таргетологу.</p>
+            <dl class="kv"><dt>Следующий запуск</dt><dd data-next>—</dd><dt>Последний</dt><dd data-last>—</dd></dl>
+            <div class="controls">
+              <label class="field">Конец недели (необязательно)<input type="date" id="report-date"></label>
+              <button class="primary" data-run="report" style="align-self:flex-end">Сгенерировать</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card" id="result-card">
+          <div class="controls" style="justify-content:space-between;margin-bottom:8px">
+            <h2 style="margin:0" id="result-title">Результат запуска</h2>
+            <span id="result-status"></span>
+          </div>
+          <div id="result-body" class="muted">Запустите задачу, чтобы увидеть результат.</div>
+        </div>
+      </section>
+
+      <section class="view-panel hidden" data-panel="runs" style="display:grid;gap:20px">
+        <div class="card">
+          <div class="scroll"><table id="runs-table">
+            <thead><tr><th>#</th><th>Задача</th><th>Запуск</th><th>Начало</th><th class="num">Длит.</th><th>Статус</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </div>
+        <div class="card hidden" id="runs-detail-card">
+          <div class="controls" style="justify-content:space-between;margin-bottom:8px">
+            <h2 style="margin:0" id="runs-detail-title">Детали запуска</h2>
+            <span id="runs-detail-status"></span>
+          </div>
+          <div id="runs-detail-body"></div>
+        </div>
+      </section>
+
+      <section class="view-panel hidden" data-panel="outbox">
+        <div class="card">
+          <div class="controls" style="justify-content:space-between;margin-bottom:12px">
+            <h2 style="margin:0">Сообщения в Telegram</h2>
+            <select id="outbox-kind" data-select-class="ct-select--kind"><option value="">Все</option><option value="alert">Алерты</option><option value="report">Отчёты</option><option value="lead">Лиды</option></select>
+          </div>
+          <div id="outbox"></div>
+        </div>
+      </section>
+
+      <section class="view-panel hidden" data-panel="projects">
+        <div class="card">
+          <div class="scroll"><table id="projects-table">
+            <thead><tr><th>Проект</th><th>Модули</th><th>Meta</th><th>CRM</th><th>Таблица</th><th>Telegram</th>
+              <th class="num">Макс. CPL</th><th class="num">Мин. расход</th><th class="num">Нет лидов, ч</th><th>Бюджет</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </div>
+      </section>
+    </main>
   </div>
-</header>
+</div>
 
-<main>
-  <div id="key-bar" class="card hidden">
-    <h2>Нужен ключ API</h2>
-    <p class="muted" style="margin:0 0 10px">На сервере задан <code>API_TOKEN</code>. Введите его, он сохранится только в этом браузере.</p>
-    <div class="controls">
-      <input id="key-input" type="password" placeholder="X-API-Key" style="min-width:280px" autocomplete="off">
-      <button class="primary" id="key-save">Сохранить</button>
-      <button id="key-clear">Очистить</button>
+<div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+  <div class="modal">
+    <div class="modal-head">
+      <h2 id="settings-title">Настройки</h2>
+      <button id="settings-close" class="icon-btn" type="button" title="Закрыть" aria-label="Закрыть"></button>
+    </div>
+    <div id="settings-error" class="notice error hidden" style="margin-bottom:12px"></div>
+    <div class="form-grid">
+      <div class="field">
+        <span style="font-size:12px;color:var(--muted)">Тема оформления</span>
+        <div class="theme-switch" role="group" aria-label="Тема оформления">
+          <button id="theme-light" class="theme-opt" type="button" aria-pressed="true"></button>
+          <button id="theme-dark" class="theme-opt" type="button" aria-pressed="false"></button>
+        </div>
+      </div>
+      <label class="field">Часовой пояс
+        <select id="set-tz">
+          <option value="Europe/Moscow">Europe/Moscow (UTC+3)</option>
+          <option value="Europe/Minsk">Europe/Minsk (UTC+3)</option>
+          <option value="Europe/Kyiv">Europe/Kyiv (UTC+2/+3)</option>
+          <option value="Asia/Tbilisi">Asia/Tbilisi (UTC+4)</option>
+          <option value="Asia/Dubai">Asia/Dubai (UTC+4)</option>
+          <option value="Asia/Yekaterinburg">Asia/Yekaterinburg (UTC+5)</option>
+          <option value="Asia/Almaty">Asia/Almaty (UTC+5)</option>
+          <option value="Asia/Tashkent">Asia/Tashkent (UTC+5)</option>
+          <option value="Asia/Novosibirsk">Asia/Novosibirsk (UTC+7)</option>
+          <option value="Europe/London">Europe/London (UTC+0/+1)</option>
+          <option value="UTC">UTC</option>
+        </select>
+      </label>
+      <div class="form-row">
+        <label class="field">Синк РНП (ежедневно)
+          <input id="set-rnp-time" type="time" value="08:00">
+        </label>
+        <label class="field">Алерты (интервал, мин)
+          <input id="set-alerts-min" type="number" min="1" max="1440" value="120">
+        </label>
+      </div>
+      <div class="form-row">
+        <label class="field">Недельный отчёт (день)
+          <select id="set-report-day">
+            <option value="mon">Понедельник</option>
+            <option value="tue">Вторник</option>
+            <option value="wed">Среда</option>
+            <option value="thu">Четверг</option>
+            <option value="fri">Пятница</option>
+            <option value="sat">Суббота</option>
+            <option value="sun">Воскресенье</option>
+          </select>
+        </label>
+        <label class="field">Время отчёта
+          <input id="set-report-time" type="time" value="09:00">
+        </label>
+      </div>
+      <div style="border-top:1px solid var(--line);padding-top:12px;display:grid;gap:10px">
+        <div class="controls" style="justify-content:space-between">
+          <span style="font-size:12px;color:var(--muted)">Telegram-бот</span>
+          <span id="tg-bot-status" class="pill muted-pill">…</span>
+        </div>
+        <label class="field">Чат по умолчанию (chat_id)
+          <div class="controls" style="flex-wrap:nowrap">
+            <input id="set-tg-chat" type="text" placeholder="-1001234567890" style="flex:1;min-width:0">
+            <button id="tg-test-btn" type="button">Тест</button>
+          </div>
+        </label>
+        <div id="tg-test-msg" class="muted hidden" style="font-size:12px"></div>
+      </div>
+      <div class="controls" style="justify-content:flex-end;margin-top:4px">
+        <button id="settings-cancel" type="button">Отмена</button>
+        <button id="settings-save" class="primary" type="button">Сохранить</button>
+      </div>
     </div>
   </div>
-
-  <div id="global-error" class="notice error hidden"></div>
-
-  <section class="grid3">
-    <div class="card job" data-job="rnp">
-      <h3>Автозаполнение РНП</h3>
-      <p class="desc">Meta + CRM → строки листа «РНП» в Google Sheets. Без даты пересинхронизирует последние дни до вчера.</p>
-      <dl class="kv"><dt>Следующий запуск</dt><dd data-next>—</dd><dt>Последний</dt><dd data-last>—</dd></dl>
-      <div class="controls">
-        <label class="field">Дата (необязательно)<input type="date" id="rnp-date"></label>
-        <button class="primary" data-run="rnp" style="align-self:flex-end">Запустить синк</button>
-      </div>
-    </div>
-    <div class="card job" data-job="alerts">
-      <h3>Алерты в Telegram</h3>
-      <p class="desc">CPL, бюджет, баны, отклонённые объявления, «нет лидов». Повторы в пределах cooldown не отправляются.</p>
-      <dl class="kv"><dt>Следующий запуск</dt><dd data-next>—</dd><dt>Последний</dt><dd data-last>—</dd></dl>
-      <div class="controls">
-        <button class="primary" data-run="alerts">Проверить алерты</button>
-      </div>
-    </div>
-    <div class="card job" data-job="report">
-      <h3>Недельный отчёт</h3>
-      <p class="desc">7 дней против предыдущих 7 из листа РНП → выводы LLM → черновик в Telegram таргетологу.</p>
-      <dl class="kv"><dt>Следующий запуск</dt><dd data-next>—</dd><dt>Последний</dt><dd data-last>—</dd></dl>
-      <div class="controls">
-        <label class="field">Конец недели (необязательно)<input type="date" id="report-date"></label>
-        <button class="primary" data-run="report" style="align-self:flex-end">Сгенерировать</button>
-      </div>
-    </div>
-  </section>
-
-  <section class="card" id="result-card">
-    <div class="controls" style="justify-content:space-between;margin-bottom:8px">
-      <h2 style="margin:0" id="result-title">Результат запуска</h2>
-      <span id="result-status"></span>
-    </div>
-    <div id="result-body" class="muted">Запустите задачу или выберите запуск в истории ниже.</div>
-  </section>
-
-  <section class="grid2">
-    <div class="card">
-      <h2>История запусков</h2>
-      <div class="scroll"><table id="runs-table">
-        <thead><tr><th>#</th><th>Задача</th><th>Запуск</th><th>Начало</th><th class="num">Длит.</th><th>Статус</th></tr></thead>
-        <tbody></tbody>
-      </table></div>
-    </div>
-    <div class="card">
-      <div class="controls" style="justify-content:space-between;margin-bottom:12px">
-        <h2 style="margin:0">Сообщения в Telegram</h2>
-        <select id="outbox-kind"><option value="">Все</option><option value="alert">Алерты</option><option value="report">Отчёты</option><option value="lead">Лиды</option></select>
-      </div>
-      <div id="outbox"></div>
-    </div>
-  </section>
-
-  <section class="card">
-    <h2>Проекты</h2>
-    <div class="scroll"><table id="projects-table">
-      <thead><tr><th>Проект</th><th>Модули</th><th>Meta</th><th>CRM</th><th>Таблица</th><th>Telegram</th>
-        <th class="num">Макс. CPL</th><th class="num">Мин. расход</th><th class="num">Нет лидов, ч</th><th>Бюджет</th></tr></thead>
-      <tbody></tbody>
-    </table></div>
-  </section>
-</main>
+</div>
 
 <script>
 (() => {
@@ -188,6 +477,9 @@
   const nf = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 });
   const $ = (s) => document.querySelector(s);
   let projectsCache = [];
+  let healthCache = null;
+  let runsCache = [];
+  let outboxCache = [];
   let serverTz = undefined; // время показываем в часовом поясе сервиса (TZ), а не браузера
   let mockMode = false;
   let busy = {};
@@ -223,15 +515,49 @@
   }
   function projectName(id) { const p = projectsCache.find(x => x.project_id === id); return p ? p.name : id; }
 
+  function svgIcon(paths, size = 16, cls = "", vb = "0 0 16 16") {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", vb);
+    svg.setAttribute("width", String(size));
+    svg.setAttribute("height", String(size));
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("aria-hidden", "true");
+    if (cls) svg.setAttribute("class", cls);
+    for (const d of (Array.isArray(paths) ? paths : [paths])) {
+      const p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      p.setAttribute("d", d);
+      p.setAttribute("stroke", "currentColor");
+      p.setAttribute("stroke-width", vb === "0 0 24 24" ? "1.9" : "1.5");
+      p.setAttribute("stroke-linecap", "round");
+      p.setAttribute("stroke-linejoin", "round");
+      svg.append(p);
+    }
+    return svg;
+  }
+  const ICONS = {
+    moon: "M13.2 10.4A5.5 5.5 0 0 1 5.6 2.8a5.5 5.5 0 1 0 7.6 7.6Z",
+    sun: ["M8 2.2v1.3", "M8 12.5v1.3", "M3.9 3.9l.9.9", "M11.2 11.2l.9.9", "M2.2 8h1.3", "M12.5 8h1.3", "M3.9 12.1l.9-.9", "M11.2 4.8l.9-.9", "M10.5 8a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z"],
+    warn: ["M8 2.5 14 13H2L8 2.5Z", "M8 6.5v3", "M8 11.2h.01"],
+    check: "M3.5 8.5 6.5 11.5 12.5 4.5",
+    chevron: "M4 6l4 4 4-4",
+    gear: [
+      "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z",
+      "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z",
+    ],
+    close: "M4 4l8 8M12 4l-8 8",
+    overview: ["M2.5 2.5h4.5v5.5H2.5z", "M9 2.5h4.5v3.5H9z", "M9 8h4.5v5.5H9z", "M2.5 10h4.5v3.5H2.5z"],
+    jobs: "M9 2 4 9h4l-1 5 5-7H8l1-5Z",
+    runs: ["M8 4v4l2.8 1.6", "M13.5 8a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z"],
+    outbox: "M2.5 3.5h11v7.5H6l-3.5 2.5V3.5Z",
+    projects: "M2.5 4h4l1.5 1.5h5.5v7h-11V4Z",
+  };
+
   // ---- API
-  const key = () => localStorage.getItem("ct_api_key") || "";
   async function api(path, opts = {}) {
-    const headers = Object.assign({}, opts.headers || {});
-    if (key()) headers["X-API-Key"] = key();
-    const r = await fetch(path, Object.assign({}, opts, { headers }));
+    const r = await fetch(path, opts);
     let body = null;
     try { body = await r.json(); } catch (_) {}
-    if (r.status === 401) { $("#key-bar").classList.remove("hidden"); throw new Error("Нужен ключ API"); }
+    if (r.status === 401) throw new Error("Требуется X-API-Key (API_TOKEN)");
     return { status: r.status, body };
   }
   function showError(msg) {
@@ -240,18 +566,83 @@
     el.textContent = msg; el.classList.remove("hidden");
   }
 
+  // ---- обзор
+  function renderOverview() {
+    const active = projectsCache.filter(p => p.enabled);
+    $("#ov-projects-val").textContent = String(active.length);
+    if (projectsCache.length) {
+      const f = (k) => active.filter(p => p.features && p.features[k] !== false).length;
+      $("#ov-projects-sub").textContent = `РНП ${f("rnp")} · Алерты ${f("alerts")} · Отчёты ${f("weekly_report")} · Лиды ${f("leads_webhook")}`;
+    } else {
+      $("#ov-projects-sub").textContent = "Нет активных проектов";
+    }
+
+    const totalRuns = runsCache.length;
+    const okRuns = runsCache.filter(r => r.status === "ok").length;
+    const errRuns = runsCache.filter(r => r.status === "error" || r.status === "partial").length;
+    $("#ov-runs-val").textContent = totalRuns ? `${Math.round((okRuns / totalRuns) * 100)}%` : "—";
+    $("#ov-runs-sub").textContent = totalRuns ? `${okRuns} успешно · ${errRuns} с ошибками (из ${totalRuns})` : "Запусков пока не было";
+
+    const alertsCnt = outboxCache.filter(m => m.kind === "alert").length;
+    const repCnt = outboxCache.filter(m => m.kind === "report").length;
+    const leadCnt = outboxCache.filter(m => m.kind === "lead").length;
+    $("#ov-outbox-val").textContent = String(outboxCache.length);
+    $("#ov-outbox-sub").textContent = outboxCache.length ? `Алерты ${alertsCnt} · Отчёты ${repCnt} · Лиды ${leadCnt}` : "Сообщений пока нет";
+
+    if (healthCache && healthCache.scheduler && healthCache.scheduler.enabled) {
+      const upcoming = Object.entries(healthCache.scheduler.next_runs || {})
+        .filter(([k, v]) => v && (k === "rnp" || k === "alerts" || k === "report"))
+        .sort((a, b) => new Date(a[1]) - new Date(b[1]));
+      if (upcoming.length) {
+        const [job, iso] = upcoming[0];
+        $("#ov-next-val").textContent = fmtTime(iso);
+        $("#ov-next-sub").textContent = (JOBS[job] || job) + " · " + (healthCache.timezone || "");
+      } else {
+        $("#ov-next-val").textContent = "—";
+        $("#ov-next-sub").textContent = "Нет запланированных задач";
+      }
+    } else if (healthCache) {
+      $("#ov-next-val").textContent = "Выкл";
+      $("#ov-next-sub").textContent = "Планировщик отключён";
+    }
+
+    const jobsBox = $("#overview-jobs");
+    if (healthCache) {
+      jobsBox.className = "";
+      jobsBox.replaceChildren(...["rnp", "alerts", "report"].map(job => {
+        const last = (healthCache.last_runs || {})[job];
+        const next = (healthCache.scheduler?.next_runs || {})[job];
+        return h("div", { class: "ov-row" },
+          h("div", {},
+            h("div", { style: "font-weight:600" }, JOBS[job] || job),
+            h("div", { class: "muted", style: "font-size:12px" }, "След.: " + (next ? fmtTime(next) : "—"))),
+          h("div", { style: "text-align:right" },
+            last ? [statusPill(last.status), h("div", { class: "muted", style: "font-size:12px;margin-top:3px" }, fmtTime(last.started_at))]
+                 : h("span", { class: "muted", style: "font-size:12px" }, "ещё не запускалась")));
+      }));
+    }
+
+    const actBox = $("#overview-activity");
+    const recent = runsCache.slice(0, 5);
+    actBox.className = "";
+    if (!recent.length) {
+      actBox.replaceChildren(h("div", { class: "muted" }, "Событий пока нет"));
+    } else {
+      actBox.replaceChildren(...recent.map(r =>
+        h("div", { class: "ov-row" },
+          h("div", {},
+            h("div", { style: "font-weight:500" }, (JOBS[r.job] || r.job) + " #" + r.id),
+            h("div", { class: "muted", style: "font-size:12px" }, (r.trigger === "manual" ? "вручную" : "по расписанию") + " · " + fmtTime(r.started_at))),
+          statusPill(r.status))));
+    }
+  }
+
   // ---- health
   async function loadHealth() {
     try {
       const { body } = await api("/health");
+      healthCache = body;
       serverTz = body.timezone; mockMode = body.mock_mode;
-      const hp = $("#health-pill");
-      hp.className = "pill " + body.status; hp.textContent = body.status === "ok" ? "работает" : "есть ошибки в прогонах";
-      const modes = $("#mode-pills"); modes.replaceChildren();
-      if (body.mock_mode) modes.append(pill("mock", "MOCK_MODE"));
-      if (body.dry_run) modes.append(pill("dry_run", "DRY_RUN"));
-      if (!body.scheduler.enabled) modes.append(pill("muted-pill", "расписание выключено"));
-      modes.append(pill("muted-pill", body.timezone));
       document.querySelectorAll(".job").forEach(card => {
         const job = card.dataset.job;
         const next = body.scheduler.next_runs[job];
@@ -262,9 +653,9 @@
                             h("span", { class: "muted" }, last.trigger === "manual" ? "вручную" : "по расписанию"));
         else dd.textContent = "ещё не запускалась";
       });
+      renderOverview();
       showError(null);
     } catch (e) {
-      const hp = $("#health-pill"); hp.className = "pill error"; hp.textContent = "сервис недоступен";
       if (e.message !== "Нужен ключ API") showError("Не удалось получить /health: " + e.message);
     }
   }
@@ -275,12 +666,15 @@
       const { status, body } = await api("/projects");
       if (status !== 200) return;
       projectsCache = body;
+      const cnt = document.querySelector('[data-count="projects"]');
+      if (cnt) cnt.textContent = body.length;
       const sel = $("#project-filter"); const cur = sel.value;
       sel.replaceChildren(h("option", { value: "" }, "Все проекты"),
         ...body.filter(p => p.enabled).map(p => h("option", { value: p.project_id }, p.name)));
       sel.value = cur;
       const yes = (b, t) => b ? pill("ok", t || "да") : pill("error", "нет");
       const tb = $("#projects-table tbody"); tb.replaceChildren();
+      if (!body.length) tb.append(h("tr", {}, h("td", { colspan: 10, class: "muted" }, "Проектов пока нет — добавьте их в projects.yaml")));
       for (const p of body) {
         const r = p.alert_rules;
         const budget = [r.low_budget_amount != null ? "≤ " + num(r.low_budget_amount) : null,
@@ -297,6 +691,7 @@
           h("td", { class: "num" }, num(r.max_cpl)), h("td", { class: "num" }, num(r.min_spend)),
           h("td", { class: "num" }, num(r.no_leads_hours)), h("td", {}, budget)));
       }
+      renderOverview();
     } catch (_) {}
   }
 
@@ -305,25 +700,32 @@
     try {
       const { status, body } = await api("/runs?limit=25");
       if (status !== 200) return;
+      runsCache = body;
+      const cnt = document.querySelector('[data-count="runs"]');
+      if (cnt) cnt.textContent = body.length;
       const tb = $("#runs-table tbody"); tb.replaceChildren();
       if (!body.length) tb.append(h("tr", {}, h("td", { colspan: 6, class: "muted" }, "Запусков пока не было")));
       for (const r of body) {
-        tb.append(h("tr", { class: "clickable", title: "Показать сводку", onclick: () => renderResult({
+        tb.append(h("tr", { class: "clickable", title: "Показать сводку", onclick: () => renderResultInto("runs-detail", {
             job: r.job, run_id: r.run_id || r.id, status: r.status, result: r.summary || {} }, true) },
           h("td", { class: "muted" }, r.id), h("td", {}, JOBS[r.job] || r.job),
           h("td", {}, r.trigger === "manual" ? "вручную" : r.trigger === "schedule" ? "расписание" : r.trigger),
           h("td", {}, fmtTime(r.started_at)), h("td", { class: "num" }, duration(r.started_at, r.finished_at)),
           h("td", {}, statusPill(r.status))));
       }
+      renderOverview();
     } catch (_) {}
   }
   async function loadOutbox() {
     try {
       const { status, body } = await api("/outbox?limit=30");
       if (status !== 200) return;
+      outboxCache = body;
       const kind = $("#outbox-kind").value;
       const box = $("#outbox"); box.replaceChildren();
       const items = body.filter(m => !kind || m.kind === kind);
+      const cnt = document.querySelector('[data-count="outbox"]');
+      if (cnt) cnt.textContent = items.length;
       if (!items.length) box.append(h("div", { class: "muted" }, "Сообщений пока нет"));
       for (const m of items) {
         box.append(h("div", { class: "msg" },
@@ -332,6 +734,7 @@
             h("span", {}, "→ чат " + (m.chat_id || "—")), h("span", {}, "· " + fmtTime(m.created_at))),
           h("pre", {}, m.text)));
       }
+      renderOverview();
     } catch (_) {}
   }
 
@@ -345,7 +748,8 @@
   }
   function warningsList(ws) {
     if (!ws || !ws.length) return null;
-    return h("div", { class: "notice warning", style: "margin-top:8px" }, ws.map(w => h("div", {}, "⚠ " + w)));
+    return h("div", { class: "notice warning", style: "margin-top:8px" },
+      ws.map(w => h("div", { style: "display:flex;align-items:flex-start;gap:4px" }, svgIcon(ICONS.warn, 14, "inline-icon"), h("span", {}, w))));
   }
   function renderRnp(res) {
     const tb = h("tbody");
@@ -373,7 +777,7 @@
         (ALERTS[t] || t) + (sent.has(t) ? "" : " · повтор, не отправлен")));
       return h("div", { class: "project-block" },
         h("h4", {}, projectName(pid), " ", pill(p.delivery, DELIVERY[p.delivery] || p.delivery)),
-        chips.length ? h("div", { class: "chips" }, chips) : h("div", { class: "muted" }, "✓ Проблем не найдено"),
+        chips.length ? h("div", { class: "chips" }, chips) : h("div", { class: "muted", style: "display:inline-flex;align-items:center" }, svgIcon(ICONS.check, 14, "inline-icon"), "Проблем не найдено"),
         warningsList(p.check_errors));
     });
     return [errorsBlock(res.errors), blocks.length ? blocks : h("div", { class: "muted" }, "Нет данных")];
@@ -390,11 +794,13 @@
     });
     return [errorsBlock(res.errors), blocks.length ? blocks : h("div", { class: "muted" }, "Нет данных")];
   }
-  function renderResult(payload, fromHistory) {
-    $("#result-title").textContent = (JOBS[payload.job] || payload.job) + " · запуск #" + (payload.run_id ?? "—") + (fromHistory ? " (из истории)" : "");
-    $("#result-status").replaceChildren(statusPill(payload.status));
+  function renderResultInto(prefix, payload, fromHistory) {
+    const card = $("#" + prefix + "-card");
+    if (card) card.classList.remove("hidden");
+    $("#" + prefix + "-title").textContent = (JOBS[payload.job] || payload.job) + " · запуск #" + (payload.run_id ?? "—") + (fromHistory ? " (из истории)" : "");
+    $("#" + prefix + "-status").replaceChildren(statusPill(payload.status));
     const res = payload.result || {};
-    const body = $("#result-body"); body.className = ""; body.replaceChildren();
+    const body = $("#" + prefix + "-body"); body.className = ""; body.replaceChildren();
     const skipped = Object.keys(res.skipped || {});
     if (skipped.length) body.append(h("div", { class: "notice muted-pill", style: "margin-bottom:12px" },
       "Пропущены (модуль выключен в features): " + skipped.map(projectName).join(", ")));
@@ -403,8 +809,9 @@
     else if (payload.job === "alerts") body.append(...renderAlerts(res).flat().filter(Boolean));
     else if (payload.job === "report") body.append(...renderReport(res).flat().filter(Boolean));
     body.append(h("details", { style: "margin-top:12px" }, h("summary", {}, "JSON"), h("pre", {}, JSON.stringify(payload, null, 2))));
-    if (!fromHistory) $("#result-card").scrollIntoView({ behavior: "smooth", block: "start" });
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
+  const renderResult = (payload, fromHistory) => renderResultInto("result", payload, fromHistory);
 
   // ---- запуск задач
   async function run(job, btn) {
@@ -428,14 +835,265 @@
   }
   document.querySelectorAll("[data-run]").forEach(b => b.addEventListener("click", () => run(b.dataset.run, b)));
 
-  // ---- ключ API
-  $("#key-btn").addEventListener("click", () => $("#key-bar").classList.toggle("hidden"));
-  $("#key-save").addEventListener("click", () => {
-    localStorage.setItem("ct_api_key", $("#key-input").value.trim()); $("#key-input").value = "";
-    $("#key-bar").classList.add("hidden"); refreshAll();
+  // ---- тема (по умолчанию светлая; тёмная — чёрно-белая)
+  const themeLightBtn = $("#theme-light");
+  const themeDarkBtn = $("#theme-dark");
+  themeLightBtn.append(svgIcon(ICONS.sun, 15), " Светлая");
+  themeDarkBtn.append(svgIcon(ICONS.moon, 15), " Тёмная");
+  function applyTheme(theme) {
+    const isDark = theme === "dark";
+    if (isDark) document.documentElement.setAttribute("data-theme", "dark");
+    else document.documentElement.removeAttribute("data-theme");
+    localStorage.setItem("ct_theme", isDark ? "dark" : "light");
+    themeLightBtn.setAttribute("aria-pressed", isDark ? "false" : "true");
+    themeDarkBtn.setAttribute("aria-pressed", isDark ? "true" : "false");
+  }
+  applyTheme(localStorage.getItem("ct_theme") === "dark" ? "dark" : "light");
+  themeLightBtn.addEventListener("click", () => applyTheme("light"));
+  themeDarkBtn.addEventListener("click", () => applyTheme("dark"));
+
+  // ---- кастомные дропдауны вместо браузерных <select>
+  const customSelects = [];
+  function closeAllSelects(except) {
+    for (const cs of customSelects) {
+      if (cs.wrap !== except) {
+        cs.wrap.classList.remove("open");
+        cs.btn.setAttribute("aria-expanded", "false");
+      }
+    }
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest(".ct-select")) closeAllSelects(null);
   });
-  $("#key-clear").addEventListener("click", () => { localStorage.removeItem("ct_api_key"); refreshAll(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeAllSelects(null);
+  });
+
+  function enhanceSelect(selectEl) {
+    if (!selectEl || selectEl.dataset.enhanced) return;
+    selectEl.dataset.enhanced = "1";
+    selectEl.classList.add("hidden");
+    selectEl.tabIndex = -1;
+    selectEl.setAttribute("aria-hidden", "true");
+
+    const extraClass = selectEl.dataset.selectClass || "";
+    const labelSpan = h("span", { class: "ct-select-label" });
+    const arrow = svgIcon(ICONS.chevron, 14, "ct-select-arrow");
+
+    const btn = h("button", { type: "button", class: "ct-select-btn", "aria-haspopup": "listbox", "aria-expanded": "false" }, labelSpan, arrow);
+    const menu = h("div", { class: "ct-select-menu", role: "listbox" });
+    const wrap = h("div", { class: ("ct-select " + extraClass).trim() }, btn, menu);
+    selectEl.after(wrap);
+
+    function sync() {
+      const opts = Array.from(selectEl.options);
+      const selected = opts.find(o => o.value === selectEl.value) || opts[0];
+      labelSpan.textContent = selected ? selected.textContent : "";
+      menu.replaceChildren(...opts.map(o => {
+        const isSel = o.value === (selected ? selected.value : "");
+        return h("button", {
+          type: "button",
+          class: "ct-select-opt",
+          role: "option",
+          "aria-selected": isSel ? "true" : "false",
+          onclick: (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const changed = selectEl.value !== o.value;
+            selectEl.value = o.value;
+            sync();
+            wrap.classList.remove("open");
+            btn.setAttribute("aria-expanded", "false");
+            btn.focus();
+            if (changed) selectEl.dispatchEvent(new Event("change", { bubbles: true }));
+          }
+        }, h("span", {}, o.textContent), isSel ? h("span", { class: "ct-select-check" }, svgIcon(ICONS.check, 13)) : null);
+      }));
+    }
+
+    btn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const willOpen = !wrap.classList.contains("open");
+      closeAllSelects(wrap);
+      wrap.classList.toggle("open", willOpen);
+      btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      if (willOpen) {
+        const active = menu.querySelector('[aria-selected="true"]') || menu.firstElementChild;
+        if (active) active.focus();
+      }
+    });
+
+    menu.addEventListener("keydown", (e) => {
+      const items = Array.from(menu.querySelectorAll(".ct-select-opt"));
+      const idx = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        items[(idx + 1) % items.length]?.focus();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        items[(idx - 1 + items.length) % items.length]?.focus();
+      } else if (e.key === "Escape") {
+        wrap.classList.remove("open");
+        btn.setAttribute("aria-expanded", "false");
+        btn.focus();
+      }
+    });
+
+    const obs = new MutationObserver(sync);
+    obs.observe(selectEl, { childList: true, subtree: true, attributes: true });
+    customSelects.push({ wrap, btn, sync });
+    sync();
+  }
+  document.querySelectorAll("select").forEach(enhanceSelect);
+
+  // ---- левое меню навигации
+  const VIEW_TITLES = { overview: "Обзор", jobs: "Задачи", runs: "История запусков", outbox: "Сообщения в Telegram", projects: "Проекты" };
+  document.querySelectorAll(".nav-ico[data-ico]").forEach(el => {
+    const ic = ICONS[el.dataset.ico];
+    if (ic) el.append(svgIcon(ic, 16));
+  });
+  const navBtns = document.querySelectorAll(".nav-btn[data-view]");
+  const viewPanels = document.querySelectorAll(".view-panel[data-panel]");
+  function activateView(name) {
+    const valid = Array.from(navBtns).some(b => b.dataset.view === name) ? name : "overview";
+    navBtns.forEach(b => b.setAttribute("aria-selected", b.dataset.view === valid ? "true" : "false"));
+    viewPanels.forEach(p => p.classList.toggle("hidden", p.dataset.panel !== valid));
+    $("#view-title").textContent = VIEW_TITLES[valid] || "Обзор";
+    localStorage.setItem("ct_active_view", valid);
+  }
+  navBtns.forEach(b => b.addEventListener("click", () => activateView(b.dataset.view)));
+  document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => activateView(b.dataset.jump)));
+  activateView(localStorage.getItem("ct_active_view") || "overview");
+
   $("#outbox-kind").addEventListener("change", loadOutbox);
+
+  // ---- настройки времени и часового пояса
+  const settingsBtn = $("#settings-btn");
+  const settingsModal = $("#settings-modal");
+  const settingsErr = $("#settings-error");
+  settingsBtn.append(svgIcon(ICONS.gear, 17, "", "0 0 24 24"));
+  $("#settings-close").append(svgIcon(ICONS.close, 15));
+
+  function parseCronTime(expr, fallbackTime) {
+    const parts = String(expr || "").trim().split(/\s+/);
+    const m = parseInt(parts[0], 10), hr = parseInt(parts[1], 10);
+    const time = (!Number.isNaN(hr) && !Number.isNaN(m))
+      ? String(hr).padStart(2, "0") + ":" + String(m).padStart(2, "0")
+      : fallbackTime;
+    return { time, dow: (parts[4] || "mon").toLowerCase() };
+  }
+  function toCron(timeStr, dow = "*") {
+    const [hh, mm] = (timeStr || "08:00").split(":");
+    return `${parseInt(mm || "0", 10)} ${parseInt(hh || "0", 10)} * * ${dow}`;
+  }
+  function closeSettings() { settingsModal.classList.add("hidden"); }
+
+  settingsBtn.addEventListener("click", async () => {
+    settingsErr.classList.add("hidden");
+    const tgMsg = $("#tg-test-msg");
+    tgMsg.classList.add("hidden");
+    const tgStatus = $("#tg-bot-status");
+    tgStatus.className = "pill muted-pill";
+    tgStatus.textContent = "проверка…";
+    try {
+      const [{ status, body }, tgRes] = await Promise.all([api("/settings"), api("/telegram/info")]);
+      if (status === 200 && body) {
+        const tzSel = $("#set-tz");
+        if (!Array.from(tzSel.options).some(o => o.value === body.timezone)) {
+          tzSel.append(h("option", { value: body.timezone }, body.timezone));
+        }
+        tzSel.value = body.timezone;
+        tzSel.dispatchEvent(new Event("change", { bubbles: true }));
+        // принудительно синхронизируем кастомный селект
+        $("#set-rnp-time").value = parseCronTime(body.rnp_cron, "08:00").time;
+        $("#set-alerts-min").value = body.alerts_interval_minutes ?? 120;
+        const rep = parseCronTime(body.report_cron, "09:00");
+        const daySel = $("#set-report-day");
+        daySel.value = rep.dow;
+        daySel.dispatchEvent(new Event("change", { bubbles: true }));
+        $("#set-report-time").value = rep.time;
+        $("#set-tg-chat").value = body.telegram_default_chat_id || "";
+        customSelects.forEach(cs => cs.sync());
+      }
+      if (tgRes.status === 200 && tgRes.body) {
+        const t = tgRes.body;
+        if (!t.configured) {
+          tgStatus.className = "pill muted-pill";
+          tgStatus.textContent = "токен не задан в .env";
+        } else if (t.ok) {
+          tgStatus.className = "pill ok";
+          tgStatus.textContent = t.username ? "@" + t.username : (t.first_name || "подключён");
+        } else {
+          tgStatus.className = "pill error";
+          tgStatus.textContent = t.error || "ошибка токена";
+        }
+      }
+    } catch (_) {}
+    settingsModal.classList.remove("hidden");
+  });
+  $("#tg-test-btn").addEventListener("click", async () => {
+    const btn = $("#tg-test-btn");
+    const msg = $("#tg-test-msg");
+    btn.disabled = true;
+    msg.classList.add("hidden");
+    try {
+      const { status, body } = await api("/telegram/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chat_id: $("#set-tg-chat").value.trim() || null }),
+      });
+      msg.classList.remove("hidden");
+      if (status === 200 && body && body.ok) {
+        msg.className = "pill ok";
+        msg.textContent = "Отправлено в чат " + body.chat_id;
+      } else {
+        msg.className = "pill error";
+        msg.textContent = (body && body.detail) ? String(body.detail) : ("Ошибка " + status);
+      }
+    } catch (e) {
+      msg.className = "pill error";
+      msg.classList.remove("hidden");
+      msg.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  $("#settings-close").addEventListener("click", closeSettings);
+  $("#settings-cancel").addEventListener("click", closeSettings);
+  settingsModal.addEventListener("click", (e) => { if (e.target === settingsModal) closeSettings(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !settingsModal.classList.contains("hidden")) closeSettings();
+  });
+  $("#settings-save").addEventListener("click", async () => {
+    settingsErr.classList.add("hidden");
+    const payload = {
+      timezone: $("#set-tz").value,
+      rnp_cron: toCron($("#set-rnp-time").value, "*"),
+      alerts_interval_minutes: Math.max(1, parseInt($("#set-alerts-min").value || "120", 10)),
+      report_cron: toCron($("#set-report-time").value, $("#set-report-day").value || "mon"),
+      telegram_default_chat_id: $("#set-tg-chat").value.trim() || null,
+    };
+    try {
+      const { status, body } = await api("/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (status !== 200) {
+        settingsErr.textContent = (body && body.detail) ? JSON.stringify(body.detail) : ("Ошибка " + status);
+        settingsErr.classList.remove("hidden");
+        return;
+      }
+      closeSettings();
+      await loadHealth();
+      loadRuns();
+      loadOutbox();
+    } catch (e) {
+      settingsErr.textContent = e.message;
+      settingsErr.classList.remove("hidden");
+    }
+  });
 
   async function refreshAll() { await loadHealth(); await loadProjects(); loadRuns(); loadOutbox(); }
   refreshAll();
