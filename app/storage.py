@@ -330,6 +330,18 @@ class Storage:
         )
         return dict(rows[0]) if rows else None
 
+    def update_attribution_phone_hash(self, project_id: str, external_id: str, phone_hash: str) -> int:
+        """Обновляет phone_hash у ранее записанных событий того же диалога, где телефон ещё не был известен."""
+        if not phone_hash or not external_id:
+            return 0
+        _, rowcount = self._exec(
+            """UPDATE attribution_events
+               SET phone_hash=?
+               WHERE project_id=? AND external_id=? AND (phone_hash IS NULL OR phone_hash = '')""",
+            (phone_hash, project_id, external_id),
+        )
+        return rowcount
+
     def find_attribution_by_phone_hash(
         self, project_id: str, phone_hash: str, since_iso: str, until_iso: str
     ) -> dict | None:
@@ -337,7 +349,7 @@ class Storage:
             """SELECT * FROM attribution_events
                WHERE project_id=? AND phone_hash=? AND source != 'crm'
                  AND created_at >= ? AND created_at <= ?
-               ORDER BY created_at DESC, id DESC LIMIT 1""",
+               ORDER BY (ad_id IS NOT NULL AND ad_id != '') DESC, created_at DESC, id DESC LIMIT 1""",
             (project_id, phone_hash, since_iso, until_iso),
         )
         return dict(rows[0]) if rows else None
