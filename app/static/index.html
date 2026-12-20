@@ -243,6 +243,10 @@
         <span class="nav-label">Проекты</span>
         <span class="nav-count" data-count="projects">0</span>
       </button>
+      <button class="nav-btn" type="button" role="tab" data-view="onboarding" aria-selected="false">
+        <span class="nav-ico" data-ico="onboarding"></span>
+        <span class="nav-label">Онбординг</span>
+      </button>
     </nav>
   </aside>
 
@@ -373,6 +377,72 @@
           <div class="scroll"><table id="projects-table">
             <thead><tr><th>Проект</th><th>Модули</th><th>Meta</th><th>CRM</th><th>Таблица</th><th>Telegram</th>
               <th class="num">Макс. CPL</th><th class="num">Мин. расход</th><th class="num">Нет лидов, ч</th><th>Бюджет</th></tr></thead>
+            <tbody></tbody>
+          </table></div>
+        </div>
+      </section>
+
+      <section class="view-panel hidden" data-panel="onboarding" style="display:grid;gap:20px">
+        <div class="grid2">
+          <div class="card">
+            <h2>Новый клиент (бриф)</h2>
+            <div id="ob-error" class="notice error hidden" style="margin-bottom:10px"></div>
+            <div class="form-grid">
+              <div class="form-row">
+                <label class="field">Название клиента *
+                  <input id="ob-name" type="text" placeholder="Стоматология Улыбка">
+                </label>
+                <label class="field">Ниша
+                  <input id="ob-niche" type="text" placeholder="Стоматология">
+                </label>
+              </div>
+              <div class="form-row">
+                <label class="field">project_id (авто если пусто)
+                  <input id="ob-pid" type="text" placeholder="stomatologiya-ulybka">
+                </label>
+                <label class="field">Meta Ad Account ID
+                  <input id="ob-act" type="text" placeholder="act_1234567890">
+                </label>
+              </div>
+              <div class="form-row">
+                <label class="field">CRM
+                  <select id="ob-crm">
+                    <option value="none">Нет CRM</option>
+                    <option value="altegio">Altegio</option>
+                    <option value="amocrm">amoCRM</option>
+                  </select>
+                </label>
+                <label class="field">Бюджет / мес
+                  <input id="ob-budget" type="number" placeholder="150000">
+                </label>
+              </div>
+              <div class="form-row">
+                <label class="field">Целевой CPL
+                  <input id="ob-cpl" type="number" placeholder="1000">
+                </label>
+                <label class="field">Email клиента (для доступа)
+                  <input id="ob-email" type="email" placeholder="client@example.com">
+                </label>
+              </div>
+              <div class="controls" style="justify-content:flex-end">
+                <button id="ob-submit" class="primary" type="button">Запустить онбординг</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="controls" style="justify-content:space-between;margin-bottom:8px">
+              <h2 style="margin:0">Результат и YAML-конфиг</h2>
+              <span id="ob-res-status"></span>
+            </div>
+            <div id="ob-result" class="muted">Заполните бриф слева и нажмите «Запустить онбординг».</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>История онбордингов</h2>
+          <div class="scroll"><table id="onboarding-table">
+            <thead><tr><th>Клиент</th><th>project_id</th><th>Папка Drive</th><th>Таблица РНП</th><th>Статус</th><th>Дата</th></tr></thead>
             <tbody></tbody>
           </table></div>
         </div>
@@ -550,6 +620,7 @@
     runs: ["M8 4v4l2.8 1.6", "M13.5 8a5.5 5.5 0 1 1-11 0 5.5 5.5 0 0 1 11 0Z"],
     outbox: "M2.5 3.5h11v7.5H6l-3.5 2.5V3.5Z",
     projects: "M2.5 4h4l1.5 1.5h5.5v7h-11V4Z",
+    onboarding: ["M8 3.5v9", "M3.5 8h9"],
   };
 
   // ---- API
@@ -948,7 +1019,7 @@
   document.querySelectorAll("select").forEach(enhanceSelect);
 
   // ---- левое меню навигации
-  const VIEW_TITLES = { overview: "Обзор", jobs: "Задачи", runs: "История запусков", outbox: "Сообщения в Telegram", projects: "Проекты" };
+  const VIEW_TITLES = { overview: "Обзор", jobs: "Задачи", runs: "История запусков", outbox: "Сообщения в Telegram", projects: "Проекты", onboarding: "Онбординг" };
   document.querySelectorAll(".nav-ico[data-ico]").forEach(el => {
     const ic = ICONS[el.dataset.ico];
     if (ic) el.append(svgIcon(ic, 16));
@@ -967,6 +1038,81 @@
   activateView(localStorage.getItem("ct_active_view") || "overview");
 
   $("#outbox-kind").addEventListener("change", loadOutbox);
+
+  // ---- онбординг
+  async function loadOnboardingRuns() {
+    try {
+      const { status, body } = await api("/onboarding/runs?limit=20");
+      if (status !== 200) return;
+      const tb = $("#onboarding-table tbody"); tb.replaceChildren();
+      if (!body.length) tb.append(h("tr", {}, h("td", { colspan: 6, class: "muted" }, "Запусков онбординга пока не было")));
+      for (const r of body) {
+        const dUrl = r.drive_folder_id ? "https://drive.google.com/drive/folders/" + encodeURIComponent(r.drive_folder_id) : null;
+        const sUrl = r.sheet_id ? "https://docs.google.com/spreadsheets/d/" + encodeURIComponent(r.sheet_id) : null;
+        tb.append(h("tr", {},
+          h("td", {}, r.client_name),
+          h("td", { class: "muted" }, r.project_id),
+          h("td", {}, dUrl ? h("a", { href: dUrl, target: "_blank", rel: "noopener" }, r.drive_folder_id) : "—"),
+          h("td", {}, sUrl ? h("a", { href: sUrl, target: "_blank", rel: "noopener" }, r.sheet_id) : "—"),
+          h("td", {}, pill(r.status === "ok" ? "ok" : (r.status === "mock" ? "mock" : "dry_run"), r.status)),
+          h("td", {}, fmtTime(r.created_at))));
+      }
+    } catch (_) {}
+  }
+
+  $("#ob-submit").addEventListener("click", async () => {
+    const err = $("#ob-error");
+    err.classList.add("hidden");
+    const name = $("#ob-name").value.trim();
+    if (!name) {
+      err.textContent = "Укажите название клиента";
+      err.classList.remove("hidden");
+      return;
+    }
+    const btn = $("#ob-submit");
+    btn.disabled = true;
+    const payload = {
+      client_name: name,
+      niche: $("#ob-niche").value.trim(),
+      project_id: $("#ob-pid").value.trim() || null,
+      meta_ad_account_id: $("#ob-act").value.trim() || null,
+      crm_type: $("#ob-crm").value || "none",
+      budget_monthly: $("#ob-budget").value ? parseFloat($("#ob-budget").value) : null,
+      target_cpl: $("#ob-cpl").value ? parseFloat($("#ob-cpl").value) : null,
+      contact_email: $("#ob-email").value.trim() || null,
+    };
+    try {
+      const { status, body } = await api("/onboarding/brief", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (status !== 200) {
+        err.textContent = (body && body.detail) ? JSON.stringify(body.detail) : ("Ошибка " + status);
+        err.classList.remove("hidden");
+        return;
+      }
+      $("#ob-res-status").replaceChildren(pill(body.status === "ok" ? "ok" : (body.status === "duplicate" ? "muted-pill" : "mock"), body.status));
+      const box = $("#ob-result");
+      box.className = "";
+      box.replaceChildren(
+        h("div", { style: "display:grid;gap:6px;margin-bottom:10px" },
+          h("div", {}, "project_id: ", h("code", {}, body.project_id)),
+          body.drive_folder_url ? h("div", {}, "Папка Drive: ", h("a", { href: body.drive_folder_url, target: "_blank", rel: "noopener" }, body.drive_folder_id)) : null,
+          body.sheet_url ? h("div", {}, "Таблица РНП: ", h("a", { href: body.sheet_url, target: "_blank", rel: "noopener" }, body.sheet_id)) : null),
+        h("div", { style: "font-weight:600;margin-bottom:4px" }, "Стартовые задачи:"),
+        h("ul", { style: "margin:0 0 10px;padding-left:18px" }, (body.tasks || []).map(t => h("li", {}, t))),
+        h("div", { style: "font-weight:600;margin-bottom:4px" }, "Сниппет для projects.yaml:"),
+        h("pre", {}, body.yaml_snippet || ""));
+      loadOnboardingRuns();
+      loadOutbox();
+    } catch (e) {
+      err.textContent = e.message;
+      err.classList.remove("hidden");
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   // ---- настройки времени и часового пояса
   const settingsBtn = $("#settings-btn");
@@ -1095,7 +1241,7 @@
     }
   });
 
-  async function refreshAll() { await loadHealth(); await loadProjects(); loadRuns(); loadOutbox(); }
+  async function refreshAll() { await loadHealth(); await loadProjects(); loadRuns(); loadOutbox(); loadOnboardingRuns(); }
   refreshAll();
   setInterval(loadHealth, 20000);
   setInterval(() => { loadRuns(); loadOutbox(); }, 60000);

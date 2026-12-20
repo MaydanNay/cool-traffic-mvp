@@ -89,6 +89,21 @@ CREATE TABLE IF NOT EXISTS conversion_deliveries (
     updated_at TEXT NOT NULL,
     UNIQUE (event_id, project_id)
 );
+
+CREATE TABLE IF NOT EXISTS onboarding_runs (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    brief_id          TEXT NOT NULL UNIQUE,
+    project_id        TEXT NOT NULL,
+    client_name       TEXT NOT NULL,
+    status            TEXT NOT NULL,
+    drive_folder_id   TEXT,
+    sheet_id          TEXT,
+    telegram_topic_id TEXT,
+    tasks_json        TEXT NOT NULL,
+    yaml_snippet      TEXT,
+    error             TEXT,
+    created_at        TEXT NOT NULL
+);
 """
 
 
@@ -388,4 +403,56 @@ class Storage:
             )
         else:
             rows = self._query("SELECT * FROM conversion_deliveries ORDER BY id ASC")
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------ onboarding
+    def get_onboarding_run(self, brief_id: str) -> dict | None:
+        rows = self._query("SELECT * FROM onboarding_runs WHERE brief_id=?", (brief_id,))
+        return dict(rows[0]) if rows else None
+
+    def save_onboarding_run(
+        self,
+        *,
+        brief_id: str,
+        project_id: str,
+        client_name: str,
+        status: str,
+        drive_folder_id: str | None,
+        sheet_id: str | None,
+        telegram_topic_id: str | None,
+        tasks: list[str],
+        yaml_snippet: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Сохраняет результат онбординга по brief_id."""
+        self._exec(
+            """INSERT INTO onboarding_runs(
+                brief_id, project_id, client_name, status, drive_folder_id, sheet_id,
+                telegram_topic_id, tasks_json, yaml_snippet, error, created_at
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(brief_id) DO UPDATE SET
+                status=excluded.status,
+                drive_folder_id=excluded.drive_folder_id,
+                sheet_id=excluded.sheet_id,
+                telegram_topic_id=excluded.telegram_topic_id,
+                tasks_json=excluded.tasks_json,
+                yaml_snippet=excluded.yaml_snippet,
+                error=excluded.error""",
+            (
+                brief_id,
+                project_id,
+                client_name,
+                status,
+                drive_folder_id,
+                sheet_id,
+                telegram_topic_id,
+                json.dumps(tasks, ensure_ascii=False),
+                yaml_snippet,
+                error,
+                _iso(utcnow()),
+            ),
+        )
+
+    def list_onboarding_runs(self, limit: int = 20) -> list[dict]:
+        rows = self._query("SELECT * FROM onboarding_runs ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(r) for r in rows]

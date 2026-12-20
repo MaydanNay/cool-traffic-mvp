@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from app import alerts, attribution, capi, reporter, rnp
+from app import alerts, attribution, capi, onboarding, reporter, rnp
 from app.config import FEATURE_NAMES, Settings, load_projects, load_settings, select_projects
 from app.storage import Storage
 from app.webhooks import router as webhooks_router
@@ -191,6 +191,24 @@ def require_token(x_api_key: str | None = Header(default=None), rt: Runtime = De
         raise HTTPException(status_code=401, detail="Неверный или отсутствующий X-API-Key")
 
 
+def require_onboarding_auth(
+    x_api_key: str | None = Header(default=None),
+    x_onboarding_secret: str | None = Header(default=None),
+    secret: str | None = Query(default=None),
+    rt: Runtime = Depends(get_runtime),
+) -> None:
+    """Авторизация для POST /onboarding/brief: X-API-Key или ONBOARDING_WEBHOOK_SECRET."""
+    api_tok = rt.settings.api_token
+    ob_sec = rt.settings.onboarding_webhook_secret
+    if not api_tok and not ob_sec:
+        return
+    if api_tok and x_api_key == api_tok:
+        return
+    if ob_sec and (x_onboarding_secret == ob_sec or secret == ob_sec):
+        return
+    raise HTTPException(status_code=401, detail="Неверный или отсутствующий ключ авторизации")
+
+
 async def _run(rt: Runtime, name: str, **kwargs: Any) -> JSONResponse:
     if kwargs.get("project_id"):
         try:
@@ -283,6 +301,21 @@ async def attribution_summary(rt: Runtime = Depends(get_runtime), project_id: st
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e.args[0]))
     return attribution.build_attribution_summary(rt.storage, project_id)
+
+
+@app.post("/onboarding/brief", dependencies=[Depends(require_onboarding_auth)])
+async def onboarding_brief(
+    payload: onboarding.OnboardingBrief,
+    rt: Runtime = Depends(get_runtime),
+) -> dict:
+    """Запускает идемпотентный онбординг клиента по брифу (Drive + Sheets + Telegram + YAML)."""
+    return await onboarding.run_onboarding(rt.settings, rt.storage, rt.http, payload)
+
+
+@app.get("/onboarding/runs", dependencies=[Depends(require_token)])
+async def onboarding_runs(rt: Runtime = Depends(get_runtime), limit: int = Query(default=20, le=100)) -> list[dict]:
+    """История запусков онбординга из state.db."""
+    return rt.storage.list_onboarding_runs(limit)
 
 
 @app.get("/outbox", dependencies=[Depends(require_token)])

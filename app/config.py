@@ -73,6 +73,14 @@ class Settings(BaseModel):
     alert_cooldown_hours: float = 6
     alert_critical_cooldown_hours: float = 2
 
+    # ---- онбординг
+    onboarding_webhook_secret: str | None = None
+    drive_root_folder_id: str | None = None
+    rnp_template_sheet_id: str | None = None
+    google_share_emails: str | None = None
+    telegram_forum_group_id: str | None = None
+    telegram_admin_chat_id: str | None = None
+
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
@@ -108,6 +116,12 @@ def load_settings() -> Settings:
         report_cron=_env_str("REPORT_CRON", "0 9 * * mon"),
         alert_cooldown_hours=_env_float("ALERT_COOLDOWN_HOURS", 6),
         alert_critical_cooldown_hours=_env_float("ALERT_CRITICAL_COOLDOWN_HOURS", 2),
+        onboarding_webhook_secret=_env_str("ONBOARDING_WEBHOOK_SECRET"),
+        drive_root_folder_id=_env_str("DRIVE_ROOT_FOLDER_ID"),
+        rnp_template_sheet_id=_env_str("RNP_TEMPLATE_SHEET_ID"),
+        google_share_emails=_env_str("GOOGLE_SHARE_EMAILS"),
+        telegram_forum_group_id=_env_str("TELEGRAM_FORUM_GROUP_ID"),
+        telegram_admin_chat_id=_env_str("TELEGRAM_ADMIN_CHAT_ID"),
     )
 
 
