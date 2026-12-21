@@ -585,6 +585,18 @@ class Storage:
             (notion_page_id, project_id, ad_id, period_from, period_to),
         )
 
+    def get_playbook_notion_page_id(
+        self, project_id: str, ad_id: str, period_from: str, period_to: str
+    ) -> str | None:
+        rows = self._query(
+            """SELECT notion_page_id FROM creative_playbooks
+               WHERE project_id=? AND ad_id=? AND period_from=? AND period_to=?""",
+            (project_id, ad_id, period_from, period_to),
+        )
+        if rows and rows[0]["notion_page_id"]:
+            return str(rows[0]["notion_page_id"])
+        return None
+
     def list_creative_playbooks(
         self,
         *,

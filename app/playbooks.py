@@ -101,8 +101,9 @@ async def _push_to_notion(
     token: str,
     database_id: str,
     item: dict[str, Any],
+    existing_page_id: str | None = None,
 ) -> str | None:
-    """Создаёт страницу в базе Notion для связки/креатива. Возвращает page_id или бросает ошибку."""
+    """Создаёт или обновляет (PATCH) страницу в базе Notion для связки/креатива."""
     title = f"{item.get('ad_name') or item['ad_id']} ({item['project_id']})"
     properties: dict[str, Any] = {
         "Name": {"title": [{"text": {"content": title[:180]}}]},
@@ -122,20 +123,29 @@ async def _push_to_notion(
     if item.get("preview_url"):
         properties["Preview URL"] = {"url": str(item["preview_url"])}
 
-    resp = await http.post(
-        NOTION_API_URL,
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Notion-Version": NOTION_VERSION,
-            "Content-Type": "application/json",
-        },
-        json={"parent": {"database_id": database_id}, "properties": properties},
-        timeout=30,
-    )
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Notion-Version": NOTION_VERSION,
+        "Content-Type": "application/json",
+    }
+    if existing_page_id:
+        resp = await http.patch(
+            f"{NOTION_API_URL}/{existing_page_id}",
+            headers=headers,
+            json={"properties": properties},
+            timeout=30,
+        )
+    else:
+        resp = await http.post(
+            NOTION_API_URL,
+            headers=headers,
+            json={"parent": {"database_id": database_id}, "properties": properties},
+            timeout=30,
+        )
     if resp.status_code not in (200, 201):
         raise RuntimeError(f"Notion API {resp.status_code}: {resp.text[:200]}")
     data = resp.json()
-    return data.get("id")
+    return data.get("id") or existing_page_id
 
 
 async def sync_playbooks(
@@ -243,7 +253,15 @@ async def sync_playbooks(
                     notion_synced += 1
                 else:
                     try:
-                        page_id = await _push_to_notion(http, notion_tok, notion_db, record)
+                        existing_page_id = storage.get_playbook_notion_page_id(
+                            project.project_id,
+                            item["ad_id"],
+                            since.isoformat(),
+                            until.isoformat(),
+                        )
+                        page_id = await _push_to_notion(
+                            http, notion_tok, notion_db, record, existing_page_id=existing_page_id
+                        )
                         if page_id:
                             storage.set_playbook_notion_page_id(
                                 project.project_id,

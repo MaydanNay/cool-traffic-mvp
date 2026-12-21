@@ -201,3 +201,46 @@ def test_meta_client_pagination_and_rate_limit_headers():
     assert items[0]["offer"] == "Оффер 1"
     assert items[0]["audience"] == "25-45 | Ж | RU"
     assert items[0]["leads"] == 5
+
+
+def test_notion_sync_idempotent_post_then_patch(env, monkeypatch):
+    from app.config import load_settings
+    from app.playbooks import sync_playbooks
+    from app.storage import Storage
+
+    monkeypatch.setenv("MOCK_MODE", "false")
+    monkeypatch.setenv("META_ACCESS_TOKEN", "meta-tok")
+    monkeypatch.setenv("NOTION_API_TOKEN", "ntn-tok")
+    monkeypatch.setenv("NOTION_PLAYBOOKS_DATABASE_ID", "db-123")
+
+    notion_calls: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "graph.facebook.com" in url and "/insights" in url:
+            return httpx.Response(
+                200,
+                json={"data": [{"ad_id": "ad_x", "ad_name": "Ad X", "spend": "1000", "impressions": "1000", "clicks": "50", "actions": [{"action_type": "lead", "value": "5"}]}]},
+            )
+        if "graph.facebook.com" in url and "/ads" in url:
+            return httpx.Response(200, json={"data": [{"id": "ad_x", "name": "Ad X", "creative": {"id": "cr_x", "title": "Оффер"}}]})
+        if "api.notion.com/v1/pages" in url:
+            notion_calls.append((request.method, url))
+            return httpx.Response(200, json={"id": "page-xyz"})
+        return httpx.Response(404)
+
+    settings = load_settings()
+    storage = Storage(settings.state_db_path)
+
+    async def _run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            r1 = await sync_playbooks(settings, storage, http, end_date=date(2026, 12, 20), project_id="dental_msk", sync_notion=True)
+            r2 = await sync_playbooks(settings, storage, http, end_date=date(2026, 12, 20), project_id="dental_msk", sync_notion=True)
+            return r1, r2
+
+    r1, r2 = asyncio.run(_run())
+    assert r1["projects"]["dental_msk"]["notion_synced"] == 1
+    assert r2["projects"]["dental_msk"]["notion_synced"] == 1
+    assert notion_calls[0][0] == "POST"
+    assert notion_calls[1][0] == "PATCH"
+    assert notion_calls[1][1].endswith("/page-xyz")

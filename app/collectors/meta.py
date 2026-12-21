@@ -369,17 +369,24 @@ class MetaClient:
             },
             max_pages=max_pages,
         )
-        ads_rows = await self._paginate(
-            f"act_{account_id}/ads",
-            {
-                "fields": (
-                    "id,name,adset{id,name,targeting},campaign{id,name},"
-                    "creative{id,name,title,body,object_story_spec,thumbnail_url,image_url}"
-                ),
-                "limit": 100,
-            },
-            max_pages=max_pages,
-        )
+        ad_ids = list({str(r["ad_id"]) for r in insight_rows if r.get("ad_id")})
+        ads_rows: list[dict[str, Any]] = []
+        for i in range(0, len(ad_ids), 50):
+            batch = ad_ids[i : i + 50]
+            ads_rows.extend(
+                await self._paginate(
+                    f"act_{account_id}/ads",
+                    {
+                        "fields": (
+                            "id,name,adset{id,name,targeting},campaign{id,name},"
+                            "creative{id,name,title,body,object_story_spec,thumbnail_url,image_url}"
+                        ),
+                        "filtering": json.dumps([{"field": "id", "operator": "IN", "value": batch}]),
+                        "limit": 100,
+                    },
+                    max_pages=max_pages,
+                )
+            )
         ads_by_id = {str(a.get("id")): a for a in ads_rows if a.get("id")}
 
         result: list[dict[str, Any]] = []
