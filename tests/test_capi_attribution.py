@@ -433,3 +433,29 @@ def test_wa_ig_webhook_rejects_when_api_token_missing(tmp_path, monkeypatch):
             },
         )
         assert r.status_code == 403
+
+
+def test_wa_ig_webhook_accepts_qualified_lead_and_purchase(tmp_path, monkeypatch):
+    monkeypatch.setenv("MOCK_MODE", "true")
+    monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "state.db"))
+    monkeypatch.setenv("API_TOKEN", "test-api-key")
+
+    with TestClient(app) as c:
+        r_purchase = c.post(
+            "/webhooks/wa-ig/dental_msk",
+            headers={"X-API-Key": "test-api-key"},
+            json={
+                "event_id": "deal:d1:stage:won",
+                "source": "whatsapp",
+                "event_type": "purchase",
+                "stage": "won",
+                "value": 35000,
+                "currency": "RUB",
+                "platform_user_id": "77011234567",
+                "phone": "77011234567",
+                "ad_id": "ad_555",
+                "ctwa_clid": "ctwa_555",
+            },
+        )
+        assert r_purchase.status_code == 200
+        assert r_purchase.json()["status"] == "ok"

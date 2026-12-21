@@ -485,10 +485,13 @@ async def meta_receive_shared(request: Request):
 class WaIgEventIn(BaseModel):
     event_id: str
     project_id: str | None = None
-    source: Literal["whatsapp", "instagram"]
-    event_type: Literal["inbound_message", "lead_captured"] = "inbound_message"
+    source: Literal["whatsapp", "instagram", "web", "meta_leadgen"]
+    event_type: Literal["inbound_message", "lead_captured", "qualified_lead", "purchase"] = "inbound_message"
     platform_user_id: str
     phone: str | None = None
+    stage: str | None = None
+    value: float | None = None
+    currency: str | None = None
     ad_id: str | None = None
     campaign_id: str | None = None
     ctwa_clid: str | None = None
@@ -514,13 +517,18 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
 
     external_id = f"{event.source}:{event.platform_user_id}"
     created_at = _parse_meta_time(event.timestamp) if event.timestamp else datetime.now(timezone.utc)
+    event_name = "Purchase" if event.event_type == "purchase" else "Lead"
     raw_payload = {
         "event_type": event.event_type,
+        "event_name": event_name,
+        "stage": event.stage,
+        "value": float(event.value or 0.0),
+        "currency": (event.currency or project.currency or "RUB").upper(),
         "platform_user_id": event.platform_user_id,
         "phone": event.phone,
         "ctwa_clid": event.ctwa_clid,
         "source_id": event.source_id,
-        "messaging_channel": event.source,
+        "messaging_channel": event.source if event.source in ("whatsapp", "instagram") else None,
         "raw_referral": event.raw_referral or {},
     }
 
@@ -534,6 +542,9 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
             ad_id=event.ad_id,
             campaign_id=event.campaign_id,
             phone=event.phone,
+            value=float(event.value or 0.0),
+            currency=(event.currency or project.currency or "RUB").upper(),
+            event_name=event_name,
             created_at=created_at,
             raw_payload=raw_payload,
         ),
