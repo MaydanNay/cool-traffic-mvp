@@ -69,6 +69,12 @@ class Settings(BaseModel):
     rnp_lookback_days: int = Field(default=3, ge=1, le=31)
     alerts_interval_minutes: int = 120
     report_cron: str = "0 9 * * mon"
+    playbooks_cron: str = "0 10 * * mon"
+    playbooks_lookback_days: int = Field(default=7, ge=1, le=90)
+    playbooks_top_n: int = Field(default=10, ge=1, le=100)
+
+    notion_api_token: str | None = None
+    notion_playbooks_database_id: str | None = None
 
     alert_cooldown_hours: float = 6
     alert_critical_cooldown_hours: float = 2
@@ -114,6 +120,11 @@ def load_settings() -> Settings:
         rnp_lookback_days=int(_env_float("RNP_LOOKBACK_DAYS", 3)),
         alerts_interval_minutes=int(_env_float("ALERTS_INTERVAL_MINUTES", 120)),
         report_cron=_env_str("REPORT_CRON", "0 9 * * mon"),
+        playbooks_cron=_env_str("PLAYBOOKS_CRON", "0 10 * * mon"),
+        playbooks_lookback_days=int(_env_float("PLAYBOOKS_LOOKBACK_DAYS", 7)),
+        playbooks_top_n=int(_env_float("PLAYBOOKS_TOP_N", 10)),
+        notion_api_token=_env_str("NOTION_API_TOKEN"),
+        notion_playbooks_database_id=_env_str("NOTION_PLAYBOOKS_DATABASE_ID"),
         alert_cooldown_hours=_env_float("ALERT_COOLDOWN_HOURS", 6),
         alert_critical_cooldown_hours=_env_float("ALERT_CRITICAL_COOLDOWN_HOURS", 2),
         onboarding_webhook_secret=_env_str("ONBOARDING_WEBHOOK_SECRET"),
@@ -161,6 +172,7 @@ class Features(BaseModel):
     leads_webhook: bool = True
     attribution: bool = Field(default=False, exclude=True)
     capi: bool = Field(default=False, exclude=True)
+    playbooks: bool = Field(default=True, exclude=True)
 
     def enabled_list(self) -> list[str]:
         return [name for name in FEATURE_NAMES if getattr(self, name)]
@@ -168,9 +180,12 @@ class Features(BaseModel):
 
 class Project(BaseModel):
     project_id: str
+    workspace_id: str | None = None
     name: str
+    niche: str | None = None
     enabled: bool = True
     currency: str = "RUB"
+    notion_database_id: str | None = None
 
     meta_ad_account_id: str | None = None
     meta_access_token: str | None = None

@@ -107,6 +107,50 @@ class MockMetaClient:
             day += timedelta(days=1)
         return buckets
 
+    async def ad_insights_with_creatives(
+        self, account_id: str, since: date, until: date, lead_types: list[str], max_pages: int = 20
+    ) -> list[dict]:
+        """Генерирует детерминированный набор объявлений и креативов для MOCK_MODE."""
+        days = max(1, (until - since).days + 1)
+        pid = self.project.project_id
+        templates = [
+            ("ad_top_1", "Кейс + скидка 20% на первый визит", "Скидка 20% на первичный приём",
+             "25-45 | Ж | Локация 5 км", "Успейте записаться на диагностику со скидкой 20% до конца недели!", 1.45),
+            ("ad_top_2", "Видео-отзыв клиента (Reels)", "Бесплатная консультация",
+             "24-50 | Все | Город", "Смотрите реальный результат за 1 визит. Оставьте заявку в WhatsApp.", 1.15),
+            ("ad_mid_3", "Сравнение до/после карусель", "Пакет «Старт» за 4 900",
+             "28-55 | Ж | Интересы: красота/здоровье", "Подробный разбор программы и расчёт стоимости по кнопке.", 0.85),
+            ("ad_low_4", "Общий баннер без оффера", "Узнать подробнее",
+             "18-65 | Широкая", "Мы открылись рядом с вами. Заходите в профиль.", 0.35),
+        ]
+        rows = []
+        for idx, (suffix, ad_name, offer, audience, copy_text, perf) in enumerate(templates, 1):
+            rng = _rng(pid, since, idx, "playbook")
+            spend = round(rng.uniform(1200, 3500) * (days / 7), 2)
+            impressions = int(spend * rng.uniform(6, 12))
+            clicks = max(1, int(impressions * rng.uniform(0.009, 0.025) * perf))
+            leads = max(0, int((clicks * rng.uniform(0.08, 0.22)) * perf))
+            if self.project.mock_profile == "problems" and idx == 4:
+                leads = 0
+            rows.append({
+                "ad_id": f"{pid}_{suffix}",
+                "ad_name": ad_name,
+                "campaign_id": f"{pid}_camp_{idx}",
+                "campaign_name": f"{self.project.name} — Основная",
+                "adset_id": f"{pid}_adset_{idx}",
+                "adset_name": audience,
+                "creative_id": f"cr_{pid}_{idx}",
+                "offer": offer,
+                "audience": audience,
+                "preview_url": f"https://mock.meta.local/previews/{pid}_{suffix}.jpg",
+                "copy_text": copy_text,
+                "spend": spend,
+                "impressions": impressions,
+                "clicks": clicks,
+                "leads": leads,
+            })
+        return rows
+
 
 def seed_mock_sheet(backend, project: Project, settings: Settings) -> None:
     """Заполняет новый mock-лист историей за 14 дней (до позавчера включительно),

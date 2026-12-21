@@ -104,6 +104,44 @@ CREATE TABLE IF NOT EXISTS onboarding_runs (
     error             TEXT,
     created_at        TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS creative_playbooks (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id     TEXT NOT NULL,
+    workspace_id   TEXT,
+    ad_id          TEXT NOT NULL,
+    ad_name        TEXT,
+    campaign_id    TEXT,
+    campaign_name  TEXT,
+    adset_id       TEXT,
+    adset_name     TEXT,
+    creative_id    TEXT,
+    niche          TEXT,
+    offer          TEXT,
+    audience       TEXT,
+    spend          REAL NOT NULL DEFAULT 0,
+    impressions    INTEGER NOT NULL DEFAULT 0,
+    clicks         INTEGER NOT NULL DEFAULT 0,
+    leads          INTEGER NOT NULL DEFAULT 0,
+    ctr            REAL,
+    cpl            REAL,
+    revenue        REAL NOT NULL DEFAULT 0,
+    roas           REAL,
+    romi           REAL,
+    score          REAL NOT NULL DEFAULT 0,
+    preview_url    TEXT,
+    copy_text      TEXT,
+    period_from    TEXT NOT NULL,
+    period_to      TEXT NOT NULL,
+    fetched_at     TEXT NOT NULL,
+    notion_page_id TEXT,
+    raw_json       TEXT NOT NULL DEFAULT '{}',
+    UNIQUE (project_id, ad_id, period_from, period_to)
+);
+CREATE INDEX IF NOT EXISTS idx_playbooks_project_period
+    ON creative_playbooks(project_id, period_to, score DESC);
+CREATE INDEX IF NOT EXISTS idx_playbooks_workspace_period
+    ON creative_playbooks(workspace_id, period_to, score DESC);
 """
 
 
@@ -468,3 +506,122 @@ class Storage:
     def list_onboarding_runs(self, limit: int = 20) -> list[dict]:
         rows = self._query("SELECT * FROM onboarding_runs ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------ creative playbooks
+    def upsert_creative_playbook(self, item: dict[str, Any]) -> None:
+        """Идемпотентно сохраняет или обновляет запись связки/креатива за период."""
+        self._exec(
+            """INSERT INTO creative_playbooks(
+                project_id, workspace_id, ad_id, ad_name, campaign_id, campaign_name,
+                adset_id, adset_name, creative_id, niche, offer, audience,
+                spend, impressions, clicks, leads, ctr, cpl, revenue, roas, romi, score,
+                preview_url, copy_text, period_from, period_to, fetched_at, notion_page_id, raw_json
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(project_id, ad_id, period_from, period_to) DO UPDATE SET
+                workspace_id=excluded.workspace_id,
+                ad_name=excluded.ad_name,
+                campaign_id=excluded.campaign_id,
+                campaign_name=excluded.campaign_name,
+                adset_id=excluded.adset_id,
+                adset_name=excluded.adset_name,
+                creative_id=excluded.creative_id,
+                niche=excluded.niche,
+                offer=excluded.offer,
+                audience=excluded.audience,
+                spend=excluded.spend,
+                impressions=excluded.impressions,
+                clicks=excluded.clicks,
+                leads=excluded.leads,
+                ctr=excluded.ctr,
+                cpl=excluded.cpl,
+                revenue=excluded.revenue,
+                roas=excluded.roas,
+                romi=excluded.romi,
+                score=excluded.score,
+                preview_url=excluded.preview_url,
+                copy_text=excluded.copy_text,
+                fetched_at=excluded.fetched_at,
+                notion_page_id=COALESCE(excluded.notion_page_id, creative_playbooks.notion_page_id),
+                raw_json=excluded.raw_json""",
+            (
+                item["project_id"],
+                item.get("workspace_id"),
+                item["ad_id"],
+                item.get("ad_name"),
+                item.get("campaign_id"),
+                item.get("campaign_name"),
+                item.get("adset_id"),
+                item.get("adset_name"),
+                item.get("creative_id"),
+                item.get("niche"),
+                item.get("offer"),
+                item.get("audience"),
+                float(item.get("spend") or 0.0),
+                int(item.get("impressions") or 0),
+                int(item.get("clicks") or 0),
+                int(item.get("leads") or 0),
+                item.get("ctr"),
+                item.get("cpl"),
+                float(item.get("revenue") or 0.0),
+                item.get("roas"),
+                item.get("romi"),
+                float(item.get("score") or 0.0),
+                item.get("preview_url"),
+                item.get("copy_text"),
+                item["period_from"],
+                item["period_to"],
+                item["fetched_at"],
+                item.get("notion_page_id"),
+                json.dumps(item.get("raw_json") or {}, ensure_ascii=False),
+            ),
+        )
+
+    def set_playbook_notion_page_id(
+        self, project_id: str, ad_id: str, period_from: str, period_to: str, notion_page_id: str
+    ) -> None:
+        self._exec(
+            """UPDATE creative_playbooks SET notion_page_id=?
+               WHERE project_id=? AND ad_id=? AND period_from=? AND period_to=?""",
+            (notion_page_id, project_id, ad_id, period_from, period_to),
+        )
+
+    def list_creative_playbooks(
+        self,
+        *,
+        project_id: str | None = None,
+        workspace_id: str | None = None,
+        niche: str | None = None,
+        period_from: str | None = None,
+        period_to: str | None = None,
+        limit: int = 50,
+    ) -> list[dict]:
+        """Возвращает сохранённые связки и креативы с фильтрацией по проекту/workspace/нише/периоду."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project_id:
+            clauses.append("project_id=?")
+            params.append(project_id)
+        if workspace_id:
+            clauses.append("workspace_id=?")
+            params.append(workspace_id)
+        if niche:
+            clauses.append("LOWER(COALESCE(niche, ''))=LOWER(?)")
+            params.append(niche.strip())
+        if period_from:
+            clauses.append("period_from >= ?")
+            params.append(period_from)
+        if period_to:
+            clauses.append("period_to <= ?")
+            params.append(period_to)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(int(limit), 500)))
+        rows = self._query(
+            f"SELECT * FROM creative_playbooks {where} ORDER BY period_to DESC, score DESC, id DESC LIMIT ?",
+            tuple(params),
+        )
+        out: list[dict] = []
+        for r in rows:
+            d = dict(r)
+            d.pop("raw_json", None)
+            out.append(d)
+        return out
