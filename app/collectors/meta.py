@@ -5,7 +5,8 @@ import asyncio
 import json
 import logging
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
@@ -42,6 +43,60 @@ class MetaAPIError(Exception):
         super().__init__(message)
         self.code = code
         self.subcode = subcode
+
+
+def _parse_retry_after(headers: httpx.Headers) -> int | None:
+    """Извлекает задержку в секундах из Retry-After или заголовков x-app-usage / business usage."""
+    raw = headers.get("Retry-After") or headers.get("retry-after")
+    if raw:
+        text = raw.strip()
+        if text.isdigit():
+            return max(1, min(int(text), 60))
+        try:
+            dt = parsedate_to_datetime(text)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            delta = int((dt - datetime.now(timezone.utc)).total_seconds())
+            return max(1, min(delta, 60))
+        except (TypeError, ValueError, OverflowError, IndexError):
+            pass
+
+    for header in (
+        "x-app-usage",
+        "x-business-use-case-usage",
+        "x-ad-account-usage",
+    ):
+        raw_usage = headers.get(header)
+        if not raw_usage:
+            continue
+        try:
+            parsed = json.loads(raw_usage)
+        except ValueError:
+            continue
+        metrics: list[float] = []
+
+        def _walk(node: Any) -> None:
+            if isinstance(node, dict):
+                for k in ("call_count", "total_time", "total_cputime"):
+                    if k in node:
+                        try:
+                            metrics.append(float(node[k]))
+                        except (TypeError, ValueError):
+                            pass
+                for v in node.values():
+                    if isinstance(v, (dict, list)):
+                        _walk(v)
+            elif isinstance(node, list):
+                for item in node:
+                    _walk(item)
+
+        _walk(parsed)
+        peak = max(metrics, default=0.0)
+        if peak >= 95:
+            return 15
+        if peak >= 85:
+            return 5
+    return None
 
 
 @dataclass
@@ -111,6 +166,10 @@ class MetaSource(Protocol):
         self, account_id: str, since: date, until: date, lead_types: list[str], tz: ZoneInfo
     ) -> list[HourBucket]: ...
 
+    async def ad_insights_with_creatives(
+        self, account_id: str, since: date, until: date, lead_types: list[str], max_pages: int = 20
+    ) -> list[dict[str, Any]]: ...
+
 
 def extract_leads(actions: list[dict] | None, lead_types: list[str]) -> int:
     """Берём первый тип из списка, который присутствует в actions (типы Meta пересекаются)."""
@@ -145,13 +204,15 @@ class MetaClient:
             query = {**(params or {}), "access_token": self.token}
 
         last_error: Exception | None = None
+        next_delay: float = 0.0
         for attempt in range(4):
             if attempt:
-                await asyncio.sleep(min(2 ** attempt, 20))
+                await asyncio.sleep(next_delay or min(2 ** attempt, 20))
             try:
                 resp = await self.http.get(url, params=query, timeout=60)
             except httpx.TransportError as e:  # сеть
                 last_error = MetaAPIError(f"Meta API network error: {type(e).__name__}")
+                next_delay = min(2 ** (attempt + 1), 20)
                 continue
             try:
                 data = resp.json()
@@ -163,8 +224,11 @@ class MetaClient:
             code, sub = err.get("code"), err.get("error_subcode")
             msg = err.get("error_user_msg") or err.get("message") or f"HTTP {resp.status_code}"
             last_error = MetaAPIError(f"Meta API error {code}/{sub}: {msg}", code, sub)
-            if code in RETRYABLE_CODES or resp.status_code >= 500:
-                log.warning("Meta API временная ошибка (%s), повтор %s", code, attempt + 1)
+            retry_after = _parse_retry_after(resp.headers)
+            if resp.status_code == 429 or code in RETRYABLE_CODES or resp.status_code >= 500:
+                next_delay = float(retry_after) if retry_after is not None else min(2 ** (attempt + 1), 20)
+                log.warning("Meta API временная ошибка (%s, http=%s), повтор %s через %ss",
+                            code, resp.status_code, attempt + 1, next_delay)
                 continue
             raise last_error
         raise last_error or MetaAPIError("Meta API: неизвестная ошибка")
@@ -287,6 +351,118 @@ class MetaClient:
                 )
             )
         return sorted(buckets, key=lambda b: b.start)
+
+    async def ad_insights_with_creatives(
+        self, account_id: str, since: date, until: date, lead_types: list[str], max_pages: int = 20
+    ) -> list[dict[str, Any]]:
+        """Выгружает статистику на уровне объявлений (level=ad) и обогащает креативами и таргетингом."""
+        insight_rows = await self._paginate(
+            f"act_{account_id}/insights",
+            {
+                "level": "ad",
+                "fields": (
+                    "ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,"
+                    "spend,impressions,clicks,ctr,actions,date_start,date_stop"
+                ),
+                "time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
+                "limit": 100,
+            },
+            max_pages=max_pages,
+        )
+        ads_rows = await self._paginate(
+            f"act_{account_id}/ads",
+            {
+                "fields": (
+                    "id,name,adset{id,name,targeting},campaign{id,name},"
+                    "creative{id,name,title,body,object_story_spec,thumbnail_url,image_url}"
+                ),
+                "limit": 100,
+            },
+            max_pages=max_pages,
+        )
+        ads_by_id = {str(a.get("id")): a for a in ads_rows if a.get("id")}
+
+        result: list[dict[str, Any]] = []
+        for row in insight_rows:
+            ad_id = str(row.get("ad_id") or "")
+            if not ad_id:
+                continue
+            ad_meta = ads_by_id.get(ad_id) or {}
+            creative = ad_meta.get("creative") or {}
+            story_spec = creative.get("object_story_spec") or {}
+            link_data = story_spec.get("link_data") or {}
+            video_data = story_spec.get("video_data") or {}
+
+            copy_text = (
+                creative.get("body")
+                or link_data.get("message")
+                or video_data.get("message")
+                or ""
+            )
+            offer = (
+                creative.get("title")
+                or link_data.get("name")
+                or video_data.get("title")
+                or creative.get("name")
+                or ""
+            )
+            preview_url = (
+                creative.get("image_url")
+                or creative.get("thumbnail_url")
+                or link_data.get("picture")
+                or video_data.get("image_url")
+                or ""
+            )
+            targeting = (ad_meta.get("adset") or {}).get("targeting") or {}
+            audience = _format_targeting_summary(targeting)
+
+            spend = round(float(row.get("spend") or 0.0), 2)
+            impressions = int(row.get("impressions") or 0)
+            clicks = int(row.get("clicks") or 0)
+            leads = extract_leads(row.get("actions"), lead_types)
+
+            result.append({
+                "ad_id": ad_id,
+                "ad_name": row.get("ad_name") or ad_meta.get("name") or "",
+                "campaign_id": str(row.get("campaign_id") or (ad_meta.get("campaign") or {}).get("id") or ""),
+                "campaign_name": row.get("campaign_name") or (ad_meta.get("campaign") or {}).get("name") or "",
+                "adset_id": str(row.get("adset_id") or (ad_meta.get("adset") or {}).get("id") or ""),
+                "adset_name": row.get("adset_name") or (ad_meta.get("adset") or {}).get("name") or "",
+                "creative_id": str(creative.get("id") or ""),
+                "offer": offer,
+                "audience": audience,
+                "preview_url": preview_url,
+                "copy_text": copy_text,
+                "spend": spend,
+                "impressions": impressions,
+                "clicks": clicks,
+                "leads": leads,
+            })
+        return result
+
+
+def _format_targeting_summary(targeting: dict[str, Any]) -> str:
+    """Компактное текстовое описание аудитории из AdSet targeting."""
+    if not targeting:
+        return ""
+    parts: list[str] = []
+    age_min = targeting.get("age_min")
+    age_max = targeting.get("age_max")
+    if age_min or age_max:
+        parts.append(f"{age_min or '?'}-{age_max or '?'}")
+    genders = targeting.get("genders")
+    if genders == [1]:
+        parts.append("М")
+    elif genders == [2]:
+        parts.append("Ж")
+    geo = targeting.get("geo_locations") or {}
+    countries = geo.get("countries") or []
+    cities = [c.get("name") for c in (geo.get("cities") or []) if isinstance(c, dict) and c.get("name")]
+    if cities:
+        parts.append(", ".join(cities[:3]))
+    elif countries:
+        parts.append(", ".join(countries[:3]))
+    return " | ".join(parts)
 
 
 def get_meta_client(project: Project, settings: Settings, http: httpx.AsyncClient) -> MetaSource:

@@ -7,7 +7,7 @@ import re
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Literal
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -15,10 +15,10 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from app import alerts, attribution, capi, onboarding, reporter, rnp
+from app import alerts, attribution, capi, onboarding, playbooks, reporter, rnp
 from app.config import FEATURE_NAMES, Settings, load_projects, load_settings, select_projects
 from app.storage import Storage
 from app.webhooks import router as webhooks_router
@@ -60,7 +60,7 @@ class Runtime:
         self.settings = settings
         self.storage = Storage(settings.state_db_path)
         self.http = httpx.AsyncClient(timeout=60)
-        self.locks = {name: asyncio.Lock() for name in ("rnp", "alerts", "report", "capi_sync")}
+        self.locks = {name: asyncio.Lock() for name in ("rnp", "alerts", "report", "capi_sync", "playbooks")}
         self.scheduler: AsyncIOScheduler | None = None
 
     def job_fn(self, name: str) -> Callable[..., Awaitable[dict]]:
@@ -69,6 +69,7 @@ class Runtime:
             "alerts": alerts.check_alerts,
             "report": reporter.weekly_report,
             "capi_sync": capi.sync_capi,
+            "playbooks": playbooks.sync_playbooks,
         }[name]
 
     async def run_job(self, name: str, trigger: str, **kwargs: Any) -> dict:
@@ -103,12 +104,14 @@ class Runtime:
         # ВНИМАНИЕ: в cron дни недели указывайте именами (mon, tue…) — в APScheduler 0 = понедельник
         rnp_trigger = CronTrigger.from_crontab(s.rnp_cron, timezone=s.tz)
         report_trigger = CronTrigger.from_crontab(s.report_cron, timezone=s.tz)
+        playbooks_trigger = CronTrigger.from_crontab(s.playbooks_cron, timezone=s.tz)
         now = datetime.now(s.tz)
         sched.add_job(self.scheduled, rnp_trigger, args=["rnp"], id="rnp", **common)
         # первая проверка алертов — через минуту после старта, дальше по интервалу
         sched.add_job(self.scheduled, IntervalTrigger(minutes=s.alerts_interval_minutes, timezone=s.tz),
                       args=["alerts"], id="alerts", next_run_time=now + timedelta(minutes=1), **common)
         sched.add_job(self.scheduled, report_trigger, args=["report"], id="report", **common)
+        sched.add_job(self.scheduled, playbooks_trigger, args=["playbooks"], id="playbooks", **common)
 
         # Планировщик хранит задачи в памяти: если контейнер лежал в момент запуска — догоняем.
         for name, trigger, window in (("rnp", rnp_trigger, timedelta(days=7)),
@@ -290,6 +293,80 @@ async def run_report(
 async def run_capi_sync(rt: Runtime = Depends(get_runtime), project_id: str | None = None):
     """Ручной прогон матчинга и отправки событий атрибуции в Meta CAPI."""
     return await _run(rt, "capi_sync", project_id=project_id)
+
+
+@app.post("/run/playbooks", dependencies=[Depends(require_token)])
+async def run_playbooks(
+    rt: Runtime = Depends(get_runtime),
+    end_date: date | None = Query(default=None, description="Последний день недели (по умолчанию вчера)"),
+    project_id: str | None = None,
+    top_n: int | None = Query(default=None, ge=1, le=100),
+    sync_notion: bool = Query(default=False, description="Синхронизировать топ-связки в Notion"),
+):
+    """Еженедельная выгрузка топ-объявлений и креативов из Meta Ads."""
+    return await _run(rt, "playbooks", end_date=end_date, project_id=project_id, top_n=top_n, sync_notion=sync_notion)
+
+
+@app.get("/playbooks", dependencies=[Depends(require_token)])
+async def list_playbooks(
+    rt: Runtime = Depends(get_runtime),
+    project_id: str | None = None,
+    workspace_id: str | None = None,
+    niche: str | None = None,
+    period_from: str | None = None,
+    period_to: str | None = None,
+    limit: int = Query(default=50, ge=1, le=500),
+) -> dict:
+    """Список сохранённых связок и креативов с изоляцией по project_id / workspace_id."""
+    if project_id:
+        try:
+            select_projects(rt.settings, project_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0]))
+    items = rt.storage.list_creative_playbooks(
+        project_id=project_id,
+        workspace_id=workspace_id,
+        niche=niche,
+        period_from=period_from,
+        period_to=period_to,
+        limit=limit,
+    )
+    return {"count": len(items), "items": items}
+
+
+@app.get("/playbooks/export", dependencies=[Depends(require_token)])
+async def export_playbooks(
+    rt: Runtime = Depends(get_runtime),
+    format: Literal["json", "csv"] = Query(default="json"),
+    project_id: str | None = None,
+    workspace_id: str | None = None,
+    niche: str | None = None,
+    period_from: str | None = None,
+    period_to: str | None = None,
+    limit: int = Query(default=200, ge=1, le=500),
+):
+    """Экспорт базы связок и креативов (JSON или CSV) для Mimora Research."""
+    if project_id:
+        try:
+            select_projects(rt.settings, project_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0]))
+    items = rt.storage.list_creative_playbooks(
+        project_id=project_id,
+        workspace_id=workspace_id,
+        niche=niche,
+        period_from=period_from,
+        period_to=period_to,
+        limit=limit,
+    )
+    if format == "csv":
+        csv_body = playbooks.export_playbooks_csv(items)
+        return Response(
+            content=csv_body,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="creative_playbooks.csv"'},
+        )
+    return {"count": len(items), "items": items}
 
 
 @app.get("/attribution/summary", dependencies=[Depends(require_token)])
