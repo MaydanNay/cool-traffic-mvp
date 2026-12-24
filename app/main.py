@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 
 from app import alerts, attribution, capi, capi_dashboard, onboarding, playbooks, reporter, rnp
 from app.attribution import hash_phone
-from app.config import FEATURE_NAMES, Settings, load_projects, load_settings, select_projects
+from app.config import FEATURE_NAMES, Settings, load_projects, load_settings, select_projects, select_projects_for_workspace
 from app.storage import Storage
 from app.webhooks import router as webhooks_router
 
@@ -410,18 +410,19 @@ class CapiLeadPatchIn(BaseModel):
 async def analytics_dashboard(
     rt: Runtime = Depends(get_runtime),
     project_id: str | None = None,
+    workspace_id: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> dict:
     """Раздел 3.1 ТЗ: общая статистика в тенге, 4 этапа воронки, регионы и кабинеты."""
     if project_id:
         try:
-            select_projects(rt.settings, project_id)
+            select_projects_for_workspace(rt.settings, project_id, workspace_id)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e.args[0]))
     return await capi_dashboard.build_dashboard_overview(
         rt.settings, rt.storage, rt.http,
-        project_id=project_id, date_from=date_from, date_to=date_to,
+        project_id=project_id, workspace_id=workspace_id, date_from=date_from, date_to=date_to,
     )
 
 
@@ -429,18 +430,19 @@ async def analytics_dashboard(
 async def analytics_creatives(
     rt: Runtime = Depends(get_runtime),
     project_id: str | None = None,
+    workspace_id: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> dict:
     """Раздел 3.2 ТЗ: ROI-аналитика по креативам, воронка на объявление, превью и график."""
     if project_id:
         try:
-            select_projects(rt.settings, project_id)
+            select_projects_for_workspace(rt.settings, project_id, workspace_id)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e.args[0]))
     return await capi_dashboard.build_creatives_analytics(
         rt.settings, rt.storage, rt.http,
-        project_id=project_id, date_from=date_from, date_to=date_to,
+        project_id=project_id, workspace_id=workspace_id, date_from=date_from, date_to=date_to,
     )
 
 
@@ -448,6 +450,7 @@ async def analytics_creatives(
 async def analytics_leads(
     rt: Runtime = Depends(get_runtime),
     project_id: str | None = None,
+    workspace_id: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
     stage: str | None = None,
@@ -458,12 +461,12 @@ async def analytics_leads(
     """Раздел 3.3 ТЗ: единая база заявок (для проектов с CRM и без CRM)."""
     if project_id:
         try:
-            select_projects(rt.settings, project_id)
+            select_projects_for_workspace(rt.settings, project_id, workspace_id)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e.args[0]))
     return capi_dashboard.list_analytics_leads(
         rt.settings, rt.storage,
-        project_id=project_id, date_from=date_from, date_to=date_to,
+        project_id=project_id, workspace_id=workspace_id, date_from=date_from, date_to=date_to,
         stage=stage, capi_status=capi_status, q=q, limit=limit,
     )
 
@@ -504,14 +507,17 @@ async def analytics_lead_create(payload: CapiLeadCreateIn, rt: Runtime = Depends
 
 @app.patch("/analytics/leads/{lead_id}", dependencies=[Depends(require_token)])
 async def analytics_lead_patch(
-    lead_id: int, payload: CapiLeadPatchIn, rt: Runtime = Depends(get_runtime)
+    lead_id: int,
+    payload: CapiLeadPatchIn,
+    workspace_id: str | None = None,
+    rt: Runtime = Depends(get_runtime),
 ) -> dict:
     """Ручная смена этапа заявки (проекты без CRM) с автоматической отправкой в Meta CAPI."""
     lead = rt.storage.get_capi_lead(lead_id)
     if not lead:
         raise HTTPException(status_code=404, detail="Заявка не найдена")
     try:
-        project = select_projects(rt.settings, lead["project_id"])[0]
+        project = select_projects_for_workspace(rt.settings, lead["project_id"], workspace_id)[0]
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e.args[0]))
 
@@ -534,6 +540,7 @@ async def analytics_lead_patch(
 async def analytics_capi_monitor(
     rt: Runtime = Depends(get_runtime),
     project_id: str | None = None,
+    workspace_id: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
     status: str | None = None,
@@ -542,12 +549,12 @@ async def analytics_capi_monitor(
     """Раздел 3.4 ТЗ: лог отправок событий в Meta CAPI и причины ошибок."""
     if project_id:
         try:
-            select_projects(rt.settings, project_id)
+            select_projects_for_workspace(rt.settings, project_id, workspace_id)
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e.args[0]))
     return capi_dashboard.build_capi_monitor(
         rt.settings, rt.storage,
-        project_id=project_id, date_from=date_from, date_to=date_to,
+        project_id=project_id, workspace_id=workspace_id, date_from=date_from, date_to=date_to,
         status=status, limit=limit,
     )
 
@@ -580,10 +587,15 @@ async def runs(rt: Runtime = Depends(get_runtime), limit: int = Query(default=30
 
 
 @app.get("/projects", dependencies=[Depends(require_token)])
-async def projects(rt: Runtime = Depends(get_runtime)):
+async def projects(rt: Runtime = Depends(get_runtime), workspace_id: str | None = None):
     """Проекты из projects.yaml БЕЗ секретов — только что настроено и какие пороги."""
     out = []
-    for p in load_projects(rt.settings, only_enabled=False):
+    rows = (
+        select_projects_for_workspace(rt.settings, workspace_id=workspace_id)
+        if workspace_id
+        else load_projects(rt.settings, only_enabled=False)
+    )
+    for p in rows:
         out.append({
             "project_id": p.project_id,
             "name": p.name,

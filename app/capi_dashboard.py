@@ -17,7 +17,7 @@ import httpx
 from app.attribution import hash_phone
 from app.capi import send_capi_event
 from app.collectors.meta import get_meta_client
-from app.config import Project, Settings, select_projects
+from app.config import Project, Settings, select_projects_for_workspace
 from app.storage import Storage
 
 log = logging.getLogger(__name__)
@@ -86,7 +86,7 @@ def _build_four_stage_funnel(
     meta_leads_fallback: int = 0,
 ) -> list[dict[str, Any]]:
     """Строит 4 ключевых этапа воронки продаж со стоимостью достижения каждого этапа."""
-    stage_new = len(leads) if leads else meta_leads_fallback
+    stage_new = max(len(leads), meta_leads_fallback)
     stage_in_progress = sum(
         1 for l in leads if l.get("stage") in ("in_progress", "qualified", "won")
     )
@@ -124,6 +124,7 @@ async def dispatch_lead_capi_conversion(
     target_stage: Literal["qualified", "won"],
     *,
     event_time: datetime | None = None,
+    preserve_higher_stage: bool = False,
 ) -> dict[str, Any]:
     """Идемпотентно отправляет событие qualified_lead или purchase в Meta CAPI.
 
@@ -131,6 +132,7 @@ async def dispatch_lead_capi_conversion(
     - детерминированный event_id = capi:{project_id}:lead:{lead_id}:{target_stage}
     - повторное переключение статуса на ту же стадию возвращает duplicate и не шлёт повторно
     - проверяет 7-дневное окно атрибуции
+    - не откатывает стадию won назад в qualified при preserve_higher_stage=True
     """
     lead_id = int(lead["id"])
     event_id = f"capi:{project.project_id}:lead:{lead_id}:{target_stage}"
@@ -138,12 +140,23 @@ async def dispatch_lead_capi_conversion(
     value = float(lead.get("value") or 0.0) if target_stage == "won" else 0.0
     cur = DISPLAY_CURRENCY
 
+    stage_rank = {"lost": 0, "new": 1, "in_progress": 2, "qualified": 3, "won": 4}
+    current_stage = str(lead.get("stage") or "new")
+    next_stage = (
+        current_stage
+        if preserve_higher_stage and stage_rank.get(current_stage, 1) > stage_rank.get(target_stage, 1)
+        else target_stage
+    )
+
+    if not settings.mock_mode and not settings.dry_run and not project.capi_on:
+        return {"status": "disabled", "event_id": event_id}
+
     now_dt = (event_time or datetime.now(timezone.utc)).astimezone(timezone.utc)
     if not is_within_attribution_window(lead.get("created_at"), now_dt):
         err = f"Превышено {ATTRIBUTION_WINDOW_DAYS}-дневное окно атрибуции"
         storage.update_capi_lead_stage(
             lead_id,
-            stage=target_stage,
+            stage=next_stage,
             value=value if target_stage == "won" else None,
             currency=cur,
             capi_status="out_of_window",
@@ -155,7 +168,7 @@ async def dispatch_lead_capi_conversion(
     if existing and existing.get("status") in ("sent", "mock", "dry_run"):
         storage.update_capi_lead_stage(
             lead_id,
-            stage=target_stage,
+            stage=next_stage,
             value=value if target_stage == "won" else None,
             currency=cur,
             qualified_event_id=event_id if target_stage == "qualified" else None,
@@ -182,7 +195,7 @@ async def dispatch_lead_capi_conversion(
         )
         storage.update_capi_lead_stage(
             lead_id,
-            stage=target_stage,
+            stage=next_stage,
             value=value if target_stage == "won" else None,
             currency=cur,
             qualified_event_id=event_id if target_stage == "qualified" else None,
@@ -195,6 +208,10 @@ async def dispatch_lead_capi_conversion(
     source = str(lead.get("source") or "whatsapp")
     if source not in ("web", "meta_leadgen", "crm", "whatsapp", "instagram"):
         source = "whatsapp"
+    if source == "crm" and ctwa_clid:
+        effective_source = "whatsapp"
+    else:
+        effective_source = source
 
     res = await send_capi_event(
         settings,
@@ -205,17 +222,17 @@ async def dispatch_lead_capi_conversion(
         event_name=event_name,
         value=value,
         currency=cur,
-        source=source,
+        source=effective_source,
         event_time_iso=now_dt.isoformat(timespec="seconds"),
         phone_hash=phone_hash,
-        ctwa_clid=ctwa_clid if source in ("whatsapp", "instagram") else None,
-        messaging_channel=source if source in ("whatsapp", "instagram") else None,
+        ctwa_clid=ctwa_clid if effective_source in ("whatsapp", "instagram") else None,
+        messaging_channel=effective_source if effective_source in ("whatsapp", "instagram") else None,
     )
     st = str(res.get("status") or "failed")
     err_msg = res.get("error")
     storage.update_capi_lead_stage(
         lead_id,
-        stage=target_stage,
+        stage=next_stage,
         value=value if target_stage == "won" else None,
         currency=cur,
         qualified_event_id=event_id if target_stage == "qualified" else None,
@@ -321,12 +338,13 @@ async def build_dashboard_overview(
     http: httpx.AsyncClient,
     *,
     project_id: str | None = None,
+    workspace_id: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> dict[str, Any]:
     """Раздел 3.1 ТЗ: общая статистика, 4 этапа воронки, регионы, кабинеты и динамика по дням."""
     since, until = _default_range(settings, date_from, date_to)
-    projects = select_projects(settings, project_id)
+    projects = select_projects_for_workspace(settings, project_id, workspace_id)
     ensure_mock_leads_seeded(settings, storage, projects)
 
     total_spend = 0.0
@@ -393,9 +411,13 @@ async def build_dashboard_overview(
 
         for l in proj_leads:
             ds = str(l.get("created_at") or "")[:10]
-            if ds in daily_map and l.get("stage") == "won":
-                daily_map[ds]["purchases"] += 1
-                daily_map[ds]["revenue"] += float(l.get("value") or 0.0)
+            if ds and l.get("stage") == "won":
+                bucket = daily_map.setdefault(
+                    ds,
+                    {"date": ds, "spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0, "purchases": 0, "revenue": 0.0},
+                )
+                bucket["purchases"] += 1
+                bucket["revenue"] += float(l.get("value") or 0.0)
             rname = str(l.get("region") or "").strip()
             if rname and rname in region_map and l.get("stage") == "won":
                 region_map[rname]["purchases"] += 1
@@ -491,12 +513,13 @@ async def build_creatives_analytics(
     http: httpx.AsyncClient,
     *,
     project_id: str | None = None,
+    workspace_id: str | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> dict[str, Any]:
     """Раздел 3.2 ТЗ: ROI-аналитика по креативам, воронка по каждому объявлению, превью и график по дням."""
     since, until = _default_range(settings, date_from, date_to)
-    projects = select_projects(settings, project_id)
+    projects = select_projects_for_workspace(settings, project_id, workspace_id)
     ensure_mock_leads_seeded(settings, storage, projects)
 
     items: list[dict[str, Any]] = []
@@ -527,9 +550,13 @@ async def build_creatives_analytics(
 
             for l in proj_leads:
                 ds = str(l.get("created_at") or "")[:10]
-                if ds in daily_map and l.get("stage") == "won":
-                    daily_map[ds]["purchases"] += 1
-                    daily_map[ds]["revenue"] += float(l.get("value") or 0.0)
+                if ds and l.get("stage") == "won":
+                    b = daily_map.setdefault(
+                        ds,
+                        {"date": ds, "spend": 0.0, "leads": 0, "purchases": 0, "revenue": 0.0},
+                    )
+                    b["purchases"] += 1
+                    b["revenue"] += float(l.get("value") or 0.0)
 
             ad_rows = await meta.ad_insights_with_creatives(
                 project.meta_ad_account_id or "", since, until, project.lead_action_types
@@ -599,6 +626,7 @@ def list_analytics_leads(
     storage: Storage,
     *,
     project_id: str | None = None,
+    workspace_id: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
     stage: str | None = None,
@@ -607,11 +635,13 @@ def list_analytics_leads(
     limit: int = 200,
 ) -> dict[str, Any]:
     """Раздел 3.3 ТЗ: единая база заявок (для проектов с CRM и без CRM)."""
-    projects = select_projects(settings, project_id)
+    projects = select_projects_for_workspace(settings, project_id, workspace_id)
     ensure_mock_leads_seeded(settings, storage, projects)
+    allowed_ids = [p.project_id for p in projects]
 
     rows = storage.list_capi_leads(
         project_id=project_id,
+        project_ids=None if project_id else (allowed_ids if workspace_id else None),
         date_from=date_from,
         date_to=date_to,
         stage=stage,
@@ -643,17 +673,20 @@ def build_capi_monitor(
     storage: Storage,
     *,
     project_id: str | None = None,
+    workspace_id: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
     status: str | None = None,
     limit: int = 200,
 ) -> dict[str, Any]:
     """Раздел 3.4 ТЗ: мониторинг отправки событий в Meta CAPI и причины ошибок."""
-    projects = select_projects(settings, project_id)
+    projects = select_projects_for_workspace(settings, project_id, workspace_id)
     ensure_mock_leads_seeded(settings, storage, projects)
+    allowed_ids = [p.project_id for p in projects]
 
     rows = storage.list_deliveries_filtered(
         project_id=project_id,
+        project_ids=None if project_id else (allowed_ids if workspace_id else None),
         date_from=date_from,
         date_to=date_to,
         status=status,

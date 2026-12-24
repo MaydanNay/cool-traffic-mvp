@@ -613,6 +613,7 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
             lead_row,
             target_stage,
             event_time=created_at,
+            preserve_higher_stage=True,
         )
 
     return {

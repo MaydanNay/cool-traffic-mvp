@@ -200,3 +200,97 @@ def test_analytics_dashboard_creatives_leads_and_manual_patch(tmp_path, monkeypa
         md = mon.json()
         assert md["summary"]["error_count"] >= 1
         assert len(md["error_reasons"]) >= 1
+        # Согласованность первого этапа воронки и totals.leads
+        assert dd["funnel_stages"][0]["count"] >= dd["totals"]["leads"]
+
+
+def test_workspace_isolation_and_stage_no_rollback(tmp_path, monkeypatch):
+    headers = {"X-API-Key": "test-api-key"}
+    with _setup_client(tmp_path, monkeypatch) as client:
+        now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+        # Чужой workspace не видит проекты и лиды dental_msk
+        dash_other = client.get("/analytics/dashboard?workspace_id=other_tenant", headers=headers)
+        assert dash_other.status_code == 200
+        assert dash_other.json()["by_account"] == []
+        assert dash_other.json()["totals"]["leads"] == 0
+
+        leads_other = client.get("/analytics/leads?workspace_id=other_tenant", headers=headers)
+        assert leads_other.status_code == 200
+        assert leads_other.json()["items"] == []
+
+        capi_other = client.get("/analytics/capi?workspace_id=other_tenant", headers=headers)
+        assert capi_other.status_code == 200
+        assert capi_other.json()["deliveries"] == []
+
+        # Создаём лид в dental_msk и сразу переводим в purchase (won)
+        r_won = client.post(
+            "/webhooks/wa-ig/dental_msk",
+            headers=headers,
+            json={
+                "event_id": "race:won:1",
+                "source": "crm",
+                "event_type": "purchase",
+                "platform_user_id": "crm_race_1",
+                "phone": "+77017776655",
+                "value": 210000,
+                "currency": "KZT",
+                "timestamp": now_iso,
+            },
+        )
+        assert r_won.status_code == 200
+        lid = r_won.json()["lead_id"]
+
+        # Чужой workspace не может изменять заявку dental_msk
+        patch_alien = client.patch(
+            f"/analytics/leads/{lid}?workspace_id=other_tenant",
+            headers=headers,
+            json={"stage": "lost"},
+        )
+        assert patch_alien.status_code == 404
+
+        # Запоздалое событие qualified_lead НЕ откатывает стадию won назад
+        r_late_q = client.post(
+            "/webhooks/wa-ig/dental_msk",
+            headers=headers,
+            json={
+                "event_id": "race:qual:1",
+                "source": "crm",
+                "event_type": "qualified_lead",
+                "platform_user_id": "crm_race_1",
+                "phone": "+77017776655",
+                "timestamp": now_iso,
+            },
+        )
+        assert r_late_q.status_code == 200
+
+        leads_list = client.get("/analytics/leads?project_id=dental_msk", headers=headers)
+        row = next(x for x in leads_list.json()["items"] if x["id"] == lid)
+        assert row["stage"] == "won"
+
+
+def test_capi_disabled_returns_disabled_without_error_row(tmp_path):
+    st = Storage(str(tmp_path / "state.db"))
+    settings = Settings(mock_mode=False, dry_run=False, state_db_path=str(tmp_path / "state.db"), scheduler_enabled=False)
+    project = Project(project_id="p_off", name="Off CAPI", currency="KZT", capi_enabled=False)
+    lead = st.upsert_capi_lead(
+        project_id="p_off",
+        external_id="off:1",
+        source="whatsapp",
+        phone="+77010000099",
+        phone_hash=hash_phone("+77010000099"),
+        ctwa_clid="ctwa_off",
+    )
+
+    import asyncio
+
+    async def _run():
+        async with httpx.AsyncClient() as http:
+            return await capi_dashboard.dispatch_lead_capi_conversion(
+                settings, st, http, project, lead, "qualified"
+            )
+
+    res = asyncio.run(_run())
+    assert res["status"] == "disabled"
+    assert st.list_deliveries("p_off") == []
+

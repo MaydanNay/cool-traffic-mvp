@@ -308,3 +308,23 @@ def select_projects(settings: Settings, project_id: str | None = None) -> list[P
         if not projects:
             raise KeyError(f"Проект '{project_id}' не найден или выключен")
     return projects
+
+
+def select_projects_for_workspace(
+    settings: Settings,
+    project_id: str | None = None,
+    workspace_id: str | None = None,
+) -> list[Project]:
+    """Фильтрует активные проекты с учётом мульти-тенантной изоляции по workspace_id."""
+    projects = load_projects(settings)
+    ws = (workspace_id or "").strip()
+    if ws:
+        if ws == "default":
+            projects = [p for p in projects if p.workspace_id is None or p.workspace_id == "default"]
+        else:
+            projects = [p for p in projects if p.workspace_id == ws]
+    if project_id:
+        projects = [p for p in projects if p.project_id == project_id]
+        if not projects:
+            raise KeyError(f"Проект '{project_id}' не найден или недоступен для workspace")
+    return projects

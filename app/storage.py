@@ -488,6 +488,7 @@ class Storage:
         self,
         *,
         project_id: str | None = None,
+        project_ids: list[str] | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
         status: str | None = None,
@@ -499,6 +500,12 @@ class Storage:
         if project_id:
             clauses.append("project_id=?")
             params.append(project_id)
+        elif project_ids is not None:
+            if not project_ids:
+                return []
+            placeholders = ",".join("?" for _ in project_ids)
+            clauses.append(f"project_id IN ({placeholders})")
+            params.extend(project_ids)
         if date_from:
             clauses.append("substr(updated_at, 1, 10) >= ?")
             params.append(date_from)
@@ -507,7 +514,7 @@ class Storage:
             params.append(date_to)
         if status:
             if status == "ok":
-                clauses.append("status='sent'")
+                clauses.append("status IN ('sent', 'mock')")
             elif status == "error":
                 clauses.append("status='failed'")
             elif status == "test":
@@ -717,6 +724,7 @@ class Storage:
         self,
         *,
         project_id: str | None = None,
+        project_ids: list[str] | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
         stage: str | None = None,
@@ -730,6 +738,12 @@ class Storage:
         if project_id:
             clauses.append("project_id=?")
             params.append(project_id)
+        elif project_ids is not None:
+            if not project_ids:
+                return []
+            placeholders = ",".join("?" for _ in project_ids)
+            clauses.append(f"project_id IN ({placeholders})")
+            params.extend(project_ids)
         if date_from:
             clauses.append("substr(created_at, 1, 10) >= ?")
             params.append(date_from)
