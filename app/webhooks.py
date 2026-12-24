@@ -29,6 +29,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel
 
 from app.attribution import AttributionInput, hash_phone, ingest_attribution_event
+from app.capi_dashboard import DISPLAY_CURRENCY, dispatch_lead_capi_conversion
 from app.collectors.meta import MetaClient
 from app.config import Project, Settings, load_projects, select_projects
 from app.notifier import send_message
@@ -485,14 +486,23 @@ async def meta_receive_shared(request: Request):
 class WaIgEventIn(BaseModel):
     event_id: str
     project_id: str | None = None
-    source: Literal["whatsapp", "instagram"]
-    event_type: Literal["inbound_message", "lead_captured"] = "inbound_message"
+    source: Literal["whatsapp", "instagram", "web", "meta_leadgen", "crm"] = "whatsapp"
+    event_type: Literal["inbound_message", "lead_captured", "qualified_lead", "purchase"] = "inbound_message"
     platform_user_id: str
+    name: str | None = None
     phone: str | None = None
+    phone_hash: str | None = None
+    region: str | None = None
     ad_id: str | None = None
+    ad_name: str | None = None
     campaign_id: str | None = None
+    campaign_name: str | None = None
     ctwa_clid: str | None = None
     source_id: str | None = None
+    stage: str | None = None
+    value: float | None = None
+    currency: str | None = None
+    crm_mode: Literal["crm", "manual"] = "crm"
     timestamp: str | None = None
     raw_referral: dict[str, Any] | None = None
 
@@ -507,22 +517,32 @@ def _check_api_key(settings: Settings, request: Request) -> None:
 
 @router.post("/wa-ig/{project_id}")
 async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Request):
-    """Принимает события диалогов и рекламной атрибуции WhatsApp / Instagram из agent-web."""
+    """Принимает события диалогов, атрибуции и конверсий (qualified_lead / purchase) из CRM и agent-web."""
     rt = _rt(request)
     _check_api_key(rt.settings, request)
     project = _project(rt.settings, project_id)
 
     external_id = f"{event.source}:{event.platform_user_id}"
     created_at = _parse_meta_time(event.timestamp) if event.timestamp else datetime.now(timezone.utc)
-    raw_payload = {
+    raw_event_name = (
+        "Purchase"
+        if event.event_type == "purchase"
+        else ("Lead" if event.event_type == "qualified_lead" else None)
+    )
+    raw_payload: dict[str, Any] = {
         "event_type": event.event_type,
         "platform_user_id": event.platform_user_id,
         "phone": event.phone,
         "ctwa_clid": event.ctwa_clid,
         "source_id": event.source_id,
-        "messaging_channel": event.source,
+        "stage": event.stage,
+        "value": float(event.value or 0.0),
+        "currency": (event.currency or DISPLAY_CURRENCY).upper(),
+        "messaging_channel": event.source if event.source in ("whatsapp", "instagram") else None,
         "raw_referral": event.raw_referral or {},
     }
+    if raw_event_name:
+        raw_payload["event_name"] = raw_event_name
 
     inserted = ingest_attribution_event(
         rt.storage,
@@ -534,22 +554,72 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
             ad_id=event.ad_id,
             campaign_id=event.campaign_id,
             phone=event.phone,
+            value=float(event.value or 0.0),
+            currency=(event.currency or DISPLAY_CURRENCY).upper(),
+            event_name=raw_event_name or "Lead",
             created_at=created_at,
             raw_payload=raw_payload,
         ),
     )
 
+    p_hash = event.phone_hash or (hash_phone(event.phone) if event.phone else None)
     phone_updated = 0
-    if event.phone:
-        p_hash = hash_phone(event.phone)
-        if p_hash:
-            phone_updated = rt.storage.update_attribution_phone_hash(
-                project.project_id, external_id, p_hash
-            )
+    if p_hash:
+        phone_updated = rt.storage.update_attribution_phone_hash(
+            project.project_id, external_id, p_hash
+        )
+
+    # Синхронизируем заявку в единую базу capi_leads
+    stage_map = {
+        "inbound_message": "new",
+        "lead_captured": "new",
+        "qualified_lead": "qualified",
+        "purchase": "won",
+    }
+    lead_stage = stage_map.get(event.event_type, "new")
+    existing_lead = rt.storage.find_capi_lead_by_external(project.project_id, external_id)
+    if not existing_lead and p_hash and event.event_type in ("qualified_lead", "purchase"):
+        existing_lead = rt.storage.find_capi_lead_by_phone_hash(project.project_id, p_hash)
+
+    lead_ext_id = existing_lead["external_id"] if existing_lead else external_id
+    lead_row = rt.storage.upsert_capi_lead(
+        project_id=project.project_id,
+        external_id=lead_ext_id,
+        source=event.source if event.source in ("whatsapp", "instagram", "web", "meta_leadgen", "crm") else "whatsapp",
+        crm_mode=event.crm_mode,
+        lead_name=event.name,
+        phone=event.phone,
+        phone_hash=p_hash,
+        region=event.region,
+        ad_id=event.ad_id,
+        ad_name=event.ad_name,
+        campaign_id=event.campaign_id,
+        campaign_name=event.campaign_name,
+        ctwa_clid=event.ctwa_clid,
+        stage=lead_stage,
+        value=float(event.value or 0.0) if event.event_type == "purchase" else None,
+        currency=(event.currency or DISPLAY_CURRENCY).upper(),
+        created_at=existing_lead["created_at"] if existing_lead else created_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
+    )
+
+    capi_result: dict[str, Any] | None = None
+    if event.event_type in ("qualified_lead", "purchase"):
+        target_stage = "won" if event.event_type == "purchase" else "qualified"
+        capi_result = await dispatch_lead_capi_conversion(
+            rt.settings,
+            rt.storage,
+            rt.http,
+            project,
+            lead_row,
+            target_stage,
+            event_time=created_at,
+        )
 
     return {
         "status": "ok" if inserted else "duplicate",
         "event_id": event.event_id,
         "project_id": project.project_id,
+        "lead_id": lead_row["id"],
         "phone_updated": phone_updated,
+        "capi": capi_result,
     }

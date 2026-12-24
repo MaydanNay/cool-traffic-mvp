@@ -53,7 +53,7 @@ def build_capi_payload(
     test_event_code: str | None = None,
 ) -> dict[str, Any]:
     """Собирает и валидирует payload события для Meta Graph API /{pixel_id}/events."""
-    if event_name not in ("Lead", "Purchase"):
+    if event_name not in ("Lead", "LeadSubmitted", "Purchase"):
         raise ValueError(f"Неподдерживаемый event_name для CAPI: {event_name}")
     if not event_id:
         raise ValueError("event_id обязателен для дедупликации Meta CAPI")
@@ -80,7 +80,7 @@ def build_capi_payload(
         "action_source": action_source,
         "user_data": user_data,
         "custom_data": {
-            "currency": (currency or "RUB").upper(),
+            "currency": (currency or "KZT").upper(),
             "value": round(float(value or 0.0), 2),
         },
     }
@@ -121,7 +121,7 @@ async def send_capi_event(
     if existing and existing.get("status") == "sent":
         return {"event_id": event_id, "status": "duplicate", "attempts": existing.get("attempts", 0)}
 
-    cur = (currency or project.currency or "RUB").upper()
+    cur = (currency or project.currency or "KZT").upper()
     payload = build_capi_payload(
         event_id=event_id,
         event_name=event_name,
@@ -255,7 +255,15 @@ async def sync_capi(
                 raw = {}
 
             is_crm = ev.get("source") == "crm"
-            event_name = raw.get("event_name") or ("Purchase" if is_crm else "Lead")
+            raw_event_type = raw.get("event_type")
+            if raw.get("event_name"):
+                event_name = raw["event_name"]
+            elif raw_event_type == "purchase" or is_crm:
+                event_name = "Purchase"
+            elif raw_event_type == "qualified_lead":
+                event_name = "Lead"
+            else:
+                event_name = "Lead"
             value = float(raw.get("value") or 0.0)
             currency = raw.get("currency") or project.currency
 

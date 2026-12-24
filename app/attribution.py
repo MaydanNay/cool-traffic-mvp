@@ -11,7 +11,7 @@ from typing import Any, Literal
 from app.storage import Storage
 
 AttributionSource = Literal["web", "meta_leadgen", "crm", "whatsapp", "instagram"]
-DEFAULT_MATCH_WINDOW_DAYS = 30
+DEFAULT_MATCH_WINDOW_DAYS = 7
 
 
 def normalize_phone_for_meta(phone: str | None) -> str:
@@ -61,7 +61,7 @@ class AttributionInput:
     email: str | None = None
     spend: float = 0.0
     value: float = 0.0
-    currency: str = "RUB"
+    currency: str = "KZT"
     event_name: Literal["Lead", "Purchase"] = "Lead"
     created_at: datetime | None = None
     raw_payload: dict[str, Any] | None = None

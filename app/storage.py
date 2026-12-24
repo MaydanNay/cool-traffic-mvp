@@ -142,6 +142,35 @@ CREATE INDEX IF NOT EXISTS idx_playbooks_project_period
     ON creative_playbooks(project_id, period_to, score DESC);
 CREATE INDEX IF NOT EXISTS idx_playbooks_workspace_period
     ON creative_playbooks(workspace_id, period_to, score DESC);
+
+CREATE TABLE IF NOT EXISTS capi_leads (
+    id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id            TEXT NOT NULL,
+    external_id           TEXT NOT NULL,
+    source                TEXT NOT NULL DEFAULT 'whatsapp',
+    crm_mode              TEXT NOT NULL DEFAULT 'manual',
+    lead_name             TEXT,
+    phone                 TEXT,
+    phone_hash            TEXT,
+    region                TEXT,
+    ad_id                 TEXT,
+    ad_name               TEXT,
+    campaign_id           TEXT,
+    campaign_name         TEXT,
+    ctwa_clid             TEXT,
+    stage                 TEXT NOT NULL DEFAULT 'new',
+    value                 REAL NOT NULL DEFAULT 0,
+    currency              TEXT NOT NULL DEFAULT 'KZT',
+    qualified_event_id    TEXT,
+    purchase_event_id     TEXT,
+    capi_status           TEXT NOT NULL DEFAULT 'not_sent',
+    capi_error            TEXT,
+    created_at            TEXT NOT NULL,
+    updated_at            TEXT NOT NULL,
+    UNIQUE (project_id, external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_capi_leads_proj_date ON capi_leads(project_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_capi_leads_stage ON capi_leads(project_id, stage, capi_status);
 """
 
 
@@ -453,6 +482,285 @@ class Storage:
             )
         else:
             rows = self._query("SELECT * FROM conversion_deliveries ORDER BY id ASC")
+        return [dict(r) for r in rows]
+
+    def list_deliveries_filtered(
+        self,
+        *,
+        project_id: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        status: str | None = None,
+        limit: int = 200,
+    ) -> list[dict]:
+        """Возвращает журнал доставок Meta CAPI с фильтрами по проекту, датам и статусу."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project_id:
+            clauses.append("project_id=?")
+            params.append(project_id)
+        if date_from:
+            clauses.append("substr(updated_at, 1, 10) >= ?")
+            params.append(date_from)
+        if date_to:
+            clauses.append("substr(updated_at, 1, 10) <= ?")
+            params.append(date_to)
+        if status:
+            if status == "ok":
+                clauses.append("status='sent'")
+            elif status == "error":
+                clauses.append("status='failed'")
+            elif status == "test":
+                clauses.append("status IN ('mock', 'dry_run')")
+            else:
+                clauses.append("status=?")
+                params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(int(limit), 500)))
+        rows = self._query(
+            f"SELECT * FROM conversion_deliveries {where} ORDER BY updated_at DESC, id DESC LIMIT ?",
+            tuple(params),
+        )
+        return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------ capi_leads
+    def get_capi_lead(self, lead_id: int) -> dict | None:
+        rows = self._query("SELECT * FROM capi_leads WHERE id=?", (lead_id,))
+        return dict(rows[0]) if rows else None
+
+    def find_capi_lead_by_external(self, project_id: str, external_id: str) -> dict | None:
+        rows = self._query(
+            "SELECT * FROM capi_leads WHERE project_id=? AND external_id=? LIMIT 1",
+            (project_id, external_id),
+        )
+        return dict(rows[0]) if rows else None
+
+    def find_capi_lead_by_phone_hash(self, project_id: str, phone_hash: str) -> dict | None:
+        rows = self._query(
+            """SELECT * FROM capi_leads
+               WHERE project_id=? AND phone_hash=?
+               ORDER BY (ad_id IS NOT NULL AND ad_id != '') DESC, created_at DESC, id DESC LIMIT 1""",
+            (project_id, phone_hash),
+        )
+        return dict(rows[0]) if rows else None
+
+    def upsert_capi_lead(
+        self,
+        *,
+        project_id: str,
+        external_id: str,
+        source: str = "whatsapp",
+        crm_mode: str = "manual",
+        lead_name: str | None = None,
+        phone: str | None = None,
+        phone_hash: str | None = None,
+        region: str | None = None,
+        ad_id: str | None = None,
+        ad_name: str | None = None,
+        campaign_id: str | None = None,
+        campaign_name: str | None = None,
+        ctwa_clid: str | None = None,
+        stage: str = "new",
+        value: float | None = None,
+        currency: str = "KZT",
+        qualified_event_id: str | None = None,
+        purchase_event_id: str | None = None,
+        capi_status: str | None = None,
+        capi_error: str | None = None,
+        created_at: str | None = None,
+    ) -> dict:
+        """Идемпотентно создаёт или обновляет заявку в единой базе capi_leads,
+        не затирая уже известные ad_id / ctwa_clid / qualified_event_id / purchase_event_id."""
+        now_iso = _iso(utcnow())
+        c_at = created_at or now_iso
+        existing = self.find_capi_lead_by_external(project_id, external_id)
+        if not existing:
+            self._exec(
+                """INSERT INTO capi_leads(
+                    project_id, external_id, source, crm_mode, lead_name, phone, phone_hash,
+                    region, ad_id, ad_name, campaign_id, campaign_name, ctwa_clid,
+                    stage, value, currency, qualified_event_id, purchase_event_id,
+                    capi_status, capi_error, created_at, updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    project_id,
+                    external_id,
+                    source or "whatsapp",
+                    crm_mode or "manual",
+                    lead_name,
+                    phone,
+                    phone_hash,
+                    region,
+                    ad_id,
+                    ad_name,
+                    campaign_id,
+                    campaign_name,
+                    ctwa_clid,
+                    stage or "new",
+                    float(value or 0.0),
+                    (currency or "KZT").upper(),
+                    qualified_event_id,
+                    purchase_event_id,
+                    capi_status or "not_sent",
+                    capi_error,
+                    c_at,
+                    now_iso,
+                ),
+            )
+            return self.find_capi_lead_by_external(project_id, external_id)  # type: ignore[return-value]
+
+        stage_rank = {"lost": 0, "new": 1, "in_progress": 2, "qualified": 3, "won": 4}
+        cur_stage = existing.get("stage") or "new"
+        next_stage = cur_stage
+        if stage and (
+            stage_rank.get(stage, 1) >= stage_rank.get(cur_stage, 1)
+            or (stage == "lost" and cur_stage != "won")
+        ):
+            next_stage = stage
+
+        next_value = (
+            float(value)
+            if value is not None and float(value) > 0
+            else float(existing.get("value") or 0.0)
+        )
+        self._exec(
+            """UPDATE capi_leads SET
+                source = COALESCE(NULLIF(?, ''), source),
+                crm_mode = COALESCE(NULLIF(?, ''), crm_mode),
+                lead_name = COALESCE(NULLIF(?, ''), lead_name),
+                phone = COALESCE(NULLIF(?, ''), phone),
+                phone_hash = COALESCE(NULLIF(?, ''), phone_hash),
+                region = COALESCE(NULLIF(?, ''), region),
+                ad_id = COALESCE(NULLIF(?, ''), ad_id),
+                ad_name = COALESCE(NULLIF(?, ''), ad_name),
+                campaign_id = COALESCE(NULLIF(?, ''), campaign_id),
+                campaign_name = COALESCE(NULLIF(?, ''), campaign_name),
+                ctwa_clid = COALESCE(NULLIF(?, ''), ctwa_clid),
+                stage = ?,
+                value = ?,
+                currency = ?,
+                qualified_event_id = COALESCE(qualified_event_id, ?),
+                purchase_event_id = COALESCE(purchase_event_id, ?),
+                capi_status = COALESCE(?, capi_status),
+                capi_error = COALESCE(?, capi_error),
+                updated_at = ?
+               WHERE id = ?""",
+            (
+                source,
+                crm_mode,
+                lead_name,
+                phone,
+                phone_hash,
+                region,
+                ad_id,
+                ad_name,
+                campaign_id,
+                campaign_name,
+                ctwa_clid,
+                next_stage,
+                next_value,
+                (currency or existing.get("currency") or "KZT").upper(),
+                qualified_event_id,
+                purchase_event_id,
+                capi_status,
+                capi_error,
+                now_iso,
+                existing["id"],
+            ),
+        )
+        return self.get_capi_lead(existing["id"])  # type: ignore[return-value]
+
+    def update_capi_lead_stage(
+        self,
+        lead_id: int,
+        *,
+        stage: str,
+        value: float | None = None,
+        currency: str | None = None,
+        qualified_event_id: str | None = None,
+        purchase_event_id: str | None = None,
+        capi_status: str | None = None,
+        capi_error: str | None = None,
+        clear_error: bool = False,
+    ) -> dict | None:
+        """Обновляет этап воронки и статус отправки CAPI для заявки (не затирая event_id)."""
+        existing = self.get_capi_lead(lead_id)
+        if not existing:
+            return None
+        next_value = float(value) if value is not None else float(existing.get("value") or 0.0)
+        next_cur = (currency or existing.get("currency") or "KZT").upper()
+        next_q_id = existing.get("qualified_event_id") or qualified_event_id
+        next_p_id = existing.get("purchase_event_id") or purchase_event_id
+        next_status = capi_status if capi_status is not None else existing.get("capi_status") or "not_sent"
+        next_error = None if clear_error else (capi_error if capi_error is not None else existing.get("capi_error"))
+        self._exec(
+            """UPDATE capi_leads SET
+                stage=?, value=?, currency=?,
+                qualified_event_id=?, purchase_event_id=?,
+                capi_status=?, capi_error=?, updated_at=?
+               WHERE id=?""",
+            (
+                stage,
+                next_value,
+                next_cur,
+                next_q_id,
+                next_p_id,
+                next_status,
+                next_error,
+                _iso(utcnow()),
+                lead_id,
+            ),
+        )
+        return self.get_capi_lead(lead_id)
+
+    def list_capi_leads(
+        self,
+        *,
+        project_id: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        stage: str | None = None,
+        capi_status: str | None = None,
+        q: str | None = None,
+        limit: int = 200,
+    ) -> list[dict]:
+        """Возвращает заявки с фильтрами по проекту, датам, этапу, статусу CAPI и поиску."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if project_id:
+            clauses.append("project_id=?")
+            params.append(project_id)
+        if date_from:
+            clauses.append("substr(created_at, 1, 10) >= ?")
+            params.append(date_from)
+        if date_to:
+            clauses.append("substr(created_at, 1, 10) <= ?")
+            params.append(date_to)
+        if stage:
+            clauses.append("stage=?")
+            params.append(stage)
+        if capi_status:
+            if capi_status == "ok":
+                clauses.append("capi_status IN ('sent', 'mock', 'dry_run')")
+            elif capi_status == "error":
+                clauses.append("capi_status IN ('failed', 'out_of_window')")
+            else:
+                clauses.append("capi_status=?")
+                params.append(capi_status)
+        if q and q.strip():
+            like = f"%{q.strip().lower()}%"
+            clauses.append(
+                "(LOWER(COALESCE(lead_name,'')) LIKE ? OR LOWER(COALESCE(phone,'')) LIKE ? "
+                "OR LOWER(COALESCE(ad_name,'')) LIKE ? OR LOWER(COALESCE(ad_id,'')) LIKE ? "
+                "OR LOWER(COALESCE(region,'')) LIKE ?)"
+            )
+            params.extend([like, like, like, like, like])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(max(1, min(int(limit), 500)))
+        rows = self._query(
+            f"SELECT * FROM capi_leads {where} ORDER BY created_at DESC, id DESC LIMIT ?",
+            tuple(params),
+        )
         return [dict(r) for r in rows]
 
     # ------------------------------------------------------------ onboarding

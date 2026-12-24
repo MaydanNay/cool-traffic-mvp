@@ -18,7 +18,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from app import alerts, attribution, capi, onboarding, playbooks, reporter, rnp
+from app import alerts, attribution, capi, capi_dashboard, onboarding, playbooks, reporter, rnp
+from app.attribution import hash_phone
 from app.config import FEATURE_NAMES, Settings, load_projects, load_settings, select_projects
 from app.storage import Storage
 from app.webhooks import router as webhooks_router
@@ -112,6 +113,8 @@ class Runtime:
                       args=["alerts"], id="alerts", next_run_time=now + timedelta(minutes=1), **common)
         sched.add_job(self.scheduled, report_trigger, args=["report"], id="report", **common)
         sched.add_job(self.scheduled, playbooks_trigger, args=["playbooks"], id="playbooks", **common)
+        sched.add_job(self.scheduled, IntervalTrigger(minutes=5, timezone=s.tz),
+                      args=["capi_sync"], id="capi_sync", next_run_time=now + timedelta(minutes=2), **common)
 
         # Планировщик хранит задачи в памяти: если контейнер лежал в момент запуска — догоняем.
         for name, trigger, window in (("rnp", rnp_trigger, timedelta(days=7)),
@@ -378,6 +381,175 @@ async def attribution_summary(rt: Runtime = Depends(get_runtime), project_id: st
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e.args[0]))
     return attribution.build_attribution_summary(rt.storage, project_id)
+
+
+# ------------------------------------------------------------------ Сквозная аналитика и Meta CAPI (4-й продукт)
+
+class CapiLeadCreateIn(BaseModel):
+    project_id: str
+    name: str | None = None
+    phone: str | None = None
+    source: Literal["whatsapp", "instagram", "web", "meta_leadgen", "crm"] = "whatsapp"
+    region: str | None = None
+    ad_id: str | None = None
+    ad_name: str | None = None
+    campaign_id: str | None = None
+    ctwa_clid: str | None = None
+    stage: Literal["new", "in_progress", "qualified", "won", "lost"] = "new"
+    value: float = 0.0
+    currency: str = "KZT"
+
+
+class CapiLeadPatchIn(BaseModel):
+    stage: Literal["new", "in_progress", "qualified", "won", "lost"]
+    value: float | None = None
+    currency: str | None = None
+
+
+@app.get("/analytics/dashboard", dependencies=[Depends(require_token)])
+async def analytics_dashboard(
+    rt: Runtime = Depends(get_runtime),
+    project_id: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict:
+    """Раздел 3.1 ТЗ: общая статистика в тенге, 4 этапа воронки, регионы и кабинеты."""
+    if project_id:
+        try:
+            select_projects(rt.settings, project_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0]))
+    return await capi_dashboard.build_dashboard_overview(
+        rt.settings, rt.storage, rt.http,
+        project_id=project_id, date_from=date_from, date_to=date_to,
+    )
+
+
+@app.get("/analytics/creatives", dependencies=[Depends(require_token)])
+async def analytics_creatives(
+    rt: Runtime = Depends(get_runtime),
+    project_id: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict:
+    """Раздел 3.2 ТЗ: ROI-аналитика по креативам, воронка на объявление, превью и график."""
+    if project_id:
+        try:
+            select_projects(rt.settings, project_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0]))
+    return await capi_dashboard.build_creatives_analytics(
+        rt.settings, rt.storage, rt.http,
+        project_id=project_id, date_from=date_from, date_to=date_to,
+    )
+
+
+@app.get("/analytics/leads", dependencies=[Depends(require_token)])
+async def analytics_leads(
+    rt: Runtime = Depends(get_runtime),
+    project_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    stage: str | None = None,
+    capi_status: str | None = None,
+    q: str | None = None,
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict:
+    """Раздел 3.3 ТЗ: единая база заявок (для проектов с CRM и без CRM)."""
+    if project_id:
+        try:
+            select_projects(rt.settings, project_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0]))
+    return capi_dashboard.list_analytics_leads(
+        rt.settings, rt.storage,
+        project_id=project_id, date_from=date_from, date_to=date_to,
+        stage=stage, capi_status=capi_status, q=q, limit=limit,
+    )
+
+
+@app.post("/analytics/leads", dependencies=[Depends(require_token)])
+async def analytics_lead_create(payload: CapiLeadCreateIn, rt: Runtime = Depends(get_runtime)) -> dict:
+    """Ручное создание заявки в единой базе (для проектов без CRM)."""
+    try:
+        project = select_projects(rt.settings, payload.project_id)[0]
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e.args[0]))
+    ext_id = f"manual:{payload.project_id}:{int(datetime.now().timestamp() * 1000)}"
+    lead = rt.storage.upsert_capi_lead(
+        project_id=project.project_id,
+        external_id=ext_id,
+        source=payload.source,
+        crm_mode="manual",
+        lead_name=payload.name,
+        phone=payload.phone,
+        phone_hash=hash_phone(payload.phone) if payload.phone else None,
+        region=payload.region,
+        ad_id=payload.ad_id,
+        ad_name=payload.ad_name,
+        campaign_id=payload.campaign_id,
+        ctwa_clid=payload.ctwa_clid,
+        stage=payload.stage,
+        value=float(payload.value or 0.0),
+        currency=(payload.currency or "KZT").upper(),
+    )
+    capi_result = None
+    if payload.stage in ("qualified", "won"):
+        capi_result = await capi_dashboard.dispatch_lead_capi_conversion(
+            rt.settings, rt.storage, rt.http, project, lead, payload.stage
+        )
+        lead = rt.storage.get_capi_lead(lead["id"]) or lead
+    return {"ok": True, "lead": lead, "capi": capi_result}
+
+
+@app.patch("/analytics/leads/{lead_id}", dependencies=[Depends(require_token)])
+async def analytics_lead_patch(
+    lead_id: int, payload: CapiLeadPatchIn, rt: Runtime = Depends(get_runtime)
+) -> dict:
+    """Ручная смена этапа заявки (проекты без CRM) с автоматической отправкой в Meta CAPI."""
+    lead = rt.storage.get_capi_lead(lead_id)
+    if not lead:
+        raise HTTPException(status_code=404, detail="Заявка не найдена")
+    try:
+        project = select_projects(rt.settings, lead["project_id"])[0]
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e.args[0]))
+
+    updated = rt.storage.update_capi_lead_stage(
+        lead_id,
+        stage=payload.stage,
+        value=payload.value,
+        currency=payload.currency or "KZT",
+    )
+    capi_result = None
+    if updated and payload.stage in ("qualified", "won"):
+        capi_result = await capi_dashboard.dispatch_lead_capi_conversion(
+            rt.settings, rt.storage, rt.http, project, updated, payload.stage
+        )
+        updated = rt.storage.get_capi_lead(lead_id) or updated
+    return {"ok": True, "lead": updated, "capi": capi_result}
+
+
+@app.get("/analytics/capi", dependencies=[Depends(require_token)])
+async def analytics_capi_monitor(
+    rt: Runtime = Depends(get_runtime),
+    project_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    status: str | None = None,
+    limit: int = Query(default=200, ge=1, le=500),
+) -> dict:
+    """Раздел 3.4 ТЗ: лог отправок событий в Meta CAPI и причины ошибок."""
+    if project_id:
+        try:
+            select_projects(rt.settings, project_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0]))
+    return capi_dashboard.build_capi_monitor(
+        rt.settings, rt.storage,
+        project_id=project_id, date_from=date_from, date_to=date_to,
+        status=status, limit=limit,
+    )
 
 
 @app.post("/onboarding/brief", dependencies=[Depends(require_onboarding_auth)])

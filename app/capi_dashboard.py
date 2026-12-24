@@ -1,0 +1,707 @@
+"""Движок 4-го продукта «Сквозная аналитика и Meta CAPI».
+
+Объединяет проекты с CRM и без CRM:
+- единая база заявок (capi_leads) с 7-дневным окном атрибуции;
+- дедуплицированная отправка событий qualified_lead / purchase в Meta CAPI;
+- 4 агрегации под 4 раздела ТЗ: Дашборд, Креативы и ROI, Лиды, Отправка в Meta (CAPI).
+"""
+from __future__ import annotations
+
+import logging
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from typing import Any, Literal
+
+import httpx
+
+from app.attribution import hash_phone
+from app.capi import send_capi_event
+from app.collectors.meta import get_meta_client
+from app.config import Project, Settings, select_projects
+from app.storage import Storage
+
+log = logging.getLogger(__name__)
+
+ATTRIBUTION_WINDOW_DAYS = 7
+DISPLAY_CURRENCY = "KZT"
+VALID_STAGES = ("new", "in_progress", "qualified", "won", "lost")
+
+STAGE_LABELS = {
+    "new": "Новый лид",
+    "in_progress": "В работе",
+    "qualified": "Квалифицированный лид",
+    "won": "Продажа",
+    "lost": "Отказ",
+}
+
+
+def _parse_iso(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _default_range(settings: Settings, date_from: date | None, date_to: date | None) -> tuple[date, date]:
+    until = date_to or datetime.now(settings.tz).date()
+    since = date_from or (until - timedelta(days=13))
+    if since > until:
+        since, until = until, since
+    return since, until
+
+
+def is_within_attribution_window(
+    lead_created_at: str | None,
+    event_time: datetime | None = None,
+    window_days: int = ATTRIBUTION_WINDOW_DAYS,
+) -> bool:
+    """Проверяет, попадает ли событие в 7-дневное окно атрибуции после обращения по рекламе."""
+    created_dt = _parse_iso(lead_created_at)
+    if created_dt is None:
+        return True
+    ref_dt = (event_time or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    return (ref_dt - created_dt) <= timedelta(days=window_days)
+
+
+def _safe_div(num: float, den: float) -> float | None:
+    if den <= 0:
+        return None
+    return round(num / den, 2)
+
+
+def _safe_roi_pct(revenue: float, spend: float) -> float:
+    if spend <= 0:
+        return 0.0
+    return round(((revenue - spend) / spend) * 100, 1)
+
+
+def _build_four_stage_funnel(
+    leads: list[dict],
+    spend: float,
+    meta_leads_fallback: int = 0,
+) -> list[dict[str, Any]]:
+    """Строит 4 ключевых этапа воронки продаж со стоимостью достижения каждого этапа."""
+    stage_new = len(leads) if leads else meta_leads_fallback
+    stage_in_progress = sum(
+        1 for l in leads if l.get("stage") in ("in_progress", "qualified", "won")
+    )
+    stage_qualified = sum(1 for l in leads if l.get("stage") in ("qualified", "won"))
+    stage_won = sum(1 for l in leads if l.get("stage") == "won")
+
+    raw_stages = [
+        ("new", "Обращение / Лид", stage_new),
+        ("in_progress", "В работе", stage_in_progress),
+        ("qualified", "Квалифицированный лид", stage_qualified),
+        ("won", "Продажа", stage_won),
+    ]
+    out: list[dict[str, Any]] = []
+    base = max(stage_new, 0)
+    for key, label, count in raw_stages:
+        conv_pct = round((count / base) * 100, 1) if base > 0 else 0.0
+        cost = round(spend / count, 2) if count > 0 and spend > 0 else None
+        out.append({
+            "key": key,
+            "label": label,
+            "count": count,
+            "cost": cost,
+            "conversion_pct": conv_pct,
+            "currency": DISPLAY_CURRENCY,
+        })
+    return out
+
+
+async def dispatch_lead_capi_conversion(
+    settings: Settings,
+    storage: Storage,
+    http: httpx.AsyncClient,
+    project: Project,
+    lead: dict[str, Any],
+    target_stage: Literal["qualified", "won"],
+    *,
+    event_time: datetime | None = None,
+) -> dict[str, Any]:
+    """Идемпотентно отправляет событие qualified_lead или purchase в Meta CAPI.
+
+    Гарантирует отсутствие дублей:
+    - детерминированный event_id = capi:{project_id}:lead:{lead_id}:{target_stage}
+    - повторное переключение статуса на ту же стадию возвращает duplicate и не шлёт повторно
+    - проверяет 7-дневное окно атрибуции
+    """
+    lead_id = int(lead["id"])
+    event_id = f"capi:{project.project_id}:lead:{lead_id}:{target_stage}"
+    event_name = "Purchase" if target_stage == "won" else "Lead"
+    value = float(lead.get("value") or 0.0) if target_stage == "won" else 0.0
+    cur = DISPLAY_CURRENCY
+
+    now_dt = (event_time or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if not is_within_attribution_window(lead.get("created_at"), now_dt):
+        err = f"Превышено {ATTRIBUTION_WINDOW_DAYS}-дневное окно атрибуции"
+        storage.update_capi_lead_stage(
+            lead_id,
+            stage=target_stage,
+            value=value if target_stage == "won" else None,
+            currency=cur,
+            capi_status="out_of_window",
+            capi_error=err,
+        )
+        return {"status": "out_of_window", "event_id": event_id, "error": err}
+
+    existing = storage.get_delivery(project.project_id, event_id)
+    if existing and existing.get("status") in ("sent", "mock", "dry_run"):
+        storage.update_capi_lead_stage(
+            lead_id,
+            stage=target_stage,
+            value=value if target_stage == "won" else None,
+            currency=cur,
+            qualified_event_id=event_id if target_stage == "qualified" else None,
+            purchase_event_id=event_id if target_stage == "won" else None,
+            capi_status=existing["status"],
+            clear_error=True,
+        )
+        return {"status": "duplicate", "event_id": event_id, "delivery_status": existing["status"]}
+
+    # Для CAPI нужен хотя бы один идентификатор пользователя
+    phone_hash = lead.get("phone_hash") or hash_phone(lead.get("phone"))
+    ctwa_clid = lead.get("ctwa_clid")
+    if not phone_hash and not ctwa_clid:
+        err = "Недостаточно данных для Meta CAPI (нужен телефон или ctwa_clid)"
+        storage.upsert_delivery(
+            event_id=event_id,
+            project_id=project.project_id,
+            event_name=event_name,
+            value=value,
+            currency=cur,
+            status="failed",
+            attempts=0,
+            last_error=err,
+        )
+        storage.update_capi_lead_stage(
+            lead_id,
+            stage=target_stage,
+            value=value if target_stage == "won" else None,
+            currency=cur,
+            qualified_event_id=event_id if target_stage == "qualified" else None,
+            purchase_event_id=event_id if target_stage == "won" else None,
+            capi_status="failed",
+            capi_error=err,
+        )
+        return {"status": "failed", "event_id": event_id, "error": err}
+
+    source = str(lead.get("source") or "whatsapp")
+    if source not in ("web", "meta_leadgen", "crm", "whatsapp", "instagram"):
+        source = "whatsapp"
+
+    res = await send_capi_event(
+        settings,
+        storage,
+        http,
+        project,
+        event_id=event_id,
+        event_name=event_name,
+        value=value,
+        currency=cur,
+        source=source,
+        event_time_iso=now_dt.isoformat(timespec="seconds"),
+        phone_hash=phone_hash,
+        ctwa_clid=ctwa_clid if source in ("whatsapp", "instagram") else None,
+        messaging_channel=source if source in ("whatsapp", "instagram") else None,
+    )
+    st = str(res.get("status") or "failed")
+    err_msg = res.get("error")
+    storage.update_capi_lead_stage(
+        lead_id,
+        stage=target_stage,
+        value=value if target_stage == "won" else None,
+        currency=cur,
+        qualified_event_id=event_id if target_stage == "qualified" else None,
+        purchase_event_id=event_id if target_stage == "won" else None,
+        capi_status=st if st != "duplicate" else "sent",
+        capi_error=err_msg,
+        clear_error=(err_msg is None),
+    )
+    return res
+
+
+def ensure_mock_leads_seeded(settings: Settings, storage: Storage, projects: list[Project]) -> None:
+    """В MOCK_MODE один раз заполняет capi_leads и conversion_deliveries реалистичными данными в тенге."""
+    if not settings.mock_mode:
+        return
+    now = datetime.now(timezone.utc)
+    for project in projects:
+        if storage.list_capi_leads(project_id=project.project_id, limit=1):
+            continue
+        pid = project.project_id
+        samples = [
+            # (ext, name, phone, region, ad_suffix, ad_name, stage, crm_mode, value, days_ago, capi_status, err)
+            ("seed_1", "Айгерим Нурланова", "+77011234501", "Алматы", "ad_top_1", "Кейс + скидка 20% на первый визит", "won", "crm", 185000, 1, "mock", None),
+            ("seed_2", "Данияр Касымов", "+77022345602", "Астана", "ad_top_1", "Кейс + скидка 20% на первый визит", "won", "crm", 240000, 2, "mock", None),
+            ("seed_3", "Мадина Серикова", "+77073456703", "Алматы", "ad_top_2", "Видео-отзыв клиента (Reels)", "qualified", "manual", 0, 2, "mock", None),
+            ("seed_4", "Ерлан Абдрахманов", "+77774567804", "Шымкент", "ad_top_2", "Видео-отзыв клиента (Reels)", "won", "manual", 120000, 3, "mock", None),
+            ("seed_5", "Асель Омарова", "+77055678905", "Караганда", "ad_mid_3", "Сравнение до/после карусель", "qualified", "crm", 0, 4, "failed", "HTTP 400: Invalid OAuth access token"),
+            ("seed_6", "Тимур Жумабаев", "+77086789006", "Астана", "ad_top_1", "Кейс + скидка 20% на первый визит", "in_progress", "manual", 0, 1, "not_sent", None),
+            ("seed_7", "Динара Бектурова", "+77017890107", "Алматы", "ad_mid_3", "Сравнение до/после карусель", "new", "manual", 0, 0, "not_sent", None),
+            ("seed_8", "Руслан Алиев", "+77028901208", "Атырау", "ad_low_4", "Общий баннер без оффера", "lost", "crm", 0, 5, "not_sent", None),
+            ("seed_9", "Камила Смагулова", "+77079012309", "Алматы", "ad_top_2", "Видео-отзыв клиента (Reels)", "new", "manual", 0, 9, "out_of_window", "Превышено 7-дневное окно атрибуции"),
+        ]
+        for ext, name, phone, region, ad_suf, ad_name, stage, crm_mode, val, days_ago, c_status, err in samples:
+            created = (now - timedelta(days=days_ago, hours=2)).isoformat(timespec="seconds")
+            lead = storage.upsert_capi_lead(
+                project_id=pid,
+                external_id=f"mock:{pid}:{ext}",
+                source="whatsapp",
+                crm_mode=crm_mode,
+                lead_name=name,
+                phone=phone,
+                phone_hash=hash_phone(phone),
+                region=region,
+                ad_id=f"{pid}_{ad_suf}",
+                ad_name=ad_name,
+                campaign_id=f"{pid}_camp_1",
+                campaign_name=f"{project.name} — Основная",
+                ctwa_clid=f"ctwa_{pid}_{ext}",
+                stage=stage,
+                value=float(val),
+                currency=DISPLAY_CURRENCY,
+                capi_status=c_status,
+                capi_error=err,
+                created_at=created,
+            )
+            if stage in ("qualified", "won") and c_status in ("mock", "sent", "failed"):
+                q_ev = f"capi:{pid}:lead:{lead['id']}:qualified"
+                storage.upsert_delivery(
+                    event_id=q_ev,
+                    project_id=pid,
+                    event_name="Lead",
+                    value=0.0,
+                    currency=DISPLAY_CURRENCY,
+                    status=c_status,
+                    attempts=1,
+                    last_error=err,
+                )
+                p_ev = None
+                if stage == "won":
+                    p_ev = f"capi:{pid}:lead:{lead['id']}:won"
+                    storage.upsert_delivery(
+                        event_id=p_ev,
+                        project_id=pid,
+                        event_name="Purchase",
+                        value=float(val),
+                        currency=DISPLAY_CURRENCY,
+                        status=c_status,
+                        attempts=1,
+                        last_error=err,
+                    )
+                storage.update_capi_lead_stage(
+                    lead["id"],
+                    stage=stage,
+                    qualified_event_id=q_ev,
+                    purchase_event_id=p_ev,
+                    capi_status=c_status,
+                    capi_error=err,
+                )
+
+
+def _leads_in_range(storage: Storage, project_id: str | None, since: date, until: date) -> list[dict]:
+    return storage.list_capi_leads(
+        project_id=project_id,
+        date_from=since.isoformat(),
+        date_to=until.isoformat(),
+        limit=500,
+    )
+
+
+async def build_dashboard_overview(
+    settings: Settings,
+    storage: Storage,
+    http: httpx.AsyncClient,
+    *,
+    project_id: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict[str, Any]:
+    """Раздел 3.1 ТЗ: общая статистика, 4 этапа воронки, регионы, кабинеты и динамика по дням."""
+    since, until = _default_range(settings, date_from, date_to)
+    projects = select_projects(settings, project_id)
+    ensure_mock_leads_seeded(settings, storage, projects)
+
+    total_spend = 0.0
+    total_impressions = 0
+    total_clicks = 0
+    total_meta_leads = 0
+    daily_map: dict[str, dict[str, Any]] = {}
+    region_map: dict[str, dict[str, Any]] = {}
+    by_account: list[dict[str, Any]] = []
+    all_leads: list[dict] = []
+    errors: list[dict[str, str]] = []
+
+    for project in projects:
+        proj_leads = _leads_in_range(storage, project.project_id, since, until)
+        all_leads.extend(proj_leads)
+
+        p_spend = 0.0
+        p_imp = 0
+        p_clk = 0
+        p_meta_leads = 0
+
+        try:
+            meta = get_meta_client(project, settings, http)
+            d_rows = await meta.daily_range(
+                project.meta_ad_account_id or "", since, until, project.lead_action_types
+            )
+            for day, row in d_rows.items():
+                ds = day.isoformat()
+                # В MOCK_MODE коэффициенты mock_meta_daily рассчитаны в RUB — для витрины отображаем как KZT
+                day_spend = float(row.spend or 0.0)
+                p_spend += day_spend
+                p_imp += int(row.impressions or 0)
+                p_clk += int(row.clicks or 0)
+                p_meta_leads += int(row.leads or 0)
+                bucket = daily_map.setdefault(
+                    ds,
+                    {"date": ds, "spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0, "purchases": 0, "revenue": 0.0},
+                )
+                bucket["spend"] += day_spend
+                bucket["impressions"] += int(row.impressions or 0)
+                bucket["clicks"] += int(row.clicks or 0)
+                bucket["leads"] += int(row.leads or 0)
+
+            reg_rows = await meta.region_breakdown(
+                project.meta_ad_account_id or "", since, until, project.lead_action_types
+            )
+            for rr in reg_rows:
+                rname = str(rr.get("region") or "Не указан")
+                rb = region_map.setdefault(
+                    rname,
+                    {"region": rname, "spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0, "purchases": 0, "revenue": 0.0},
+                )
+                rb["spend"] += float(rr.get("spend") or 0.0)
+                rb["impressions"] += int(rr.get("impressions") or 0)
+                rb["clicks"] += int(rr.get("clicks") or 0)
+                rb["leads"] += int(rr.get("leads") or 0)
+        except Exception as e:
+            errors.append({"project_id": project.project_id, "error": f"{type(e).__name__}: {e}"})
+
+        # Обогащаем продажи и выручку по дням и регионам из capi_leads
+        p_qualified = sum(1 for l in proj_leads if l.get("stage") in ("qualified", "won"))
+        p_purchases = sum(1 for l in proj_leads if l.get("stage") == "won")
+        p_revenue = round(sum(float(l.get("value") or 0.0) for l in proj_leads if l.get("stage") == "won"), 2)
+
+        for l in proj_leads:
+            ds = str(l.get("created_at") or "")[:10]
+            if ds in daily_map and l.get("stage") == "won":
+                daily_map[ds]["purchases"] += 1
+                daily_map[ds]["revenue"] += float(l.get("value") or 0.0)
+            rname = str(l.get("region") or "").strip()
+            if rname and rname in region_map and l.get("stage") == "won":
+                region_map[rname]["purchases"] += 1
+                region_map[rname]["revenue"] += float(l.get("value") or 0.0)
+
+        p_leads_effective = p_meta_leads or len(proj_leads)
+        total_spend += p_spend
+        total_impressions += p_imp
+        total_clicks += p_clk
+        total_meta_leads += p_leads_effective
+
+        by_account.append({
+            "project_id": project.project_id,
+            "name": project.name,
+            "meta_ad_account_id": project.meta_ad_account_id or "—",
+            "crm_type": project.crm_type,
+            "spend": round(p_spend, 2),
+            "impressions": p_imp,
+            "clicks": p_clk,
+            "leads": p_leads_effective,
+            "cpl": _safe_div(p_spend, p_leads_effective),
+            "qualified_leads": p_qualified,
+            "purchases": p_purchases,
+            "revenue": p_revenue,
+            "roi_pct": _safe_roi_pct(p_revenue, p_spend),
+            "romi_pct": _safe_roi_pct(p_revenue, p_spend),
+            "currency": DISPLAY_CURRENCY,
+        })
+
+    total_spend = round(total_spend, 2)
+    total_qualified = sum(1 for l in all_leads if l.get("stage") in ("qualified", "won"))
+    total_purchases = sum(1 for l in all_leads if l.get("stage") == "won")
+    total_revenue = round(sum(float(l.get("value") or 0.0) for l in all_leads if l.get("stage") == "won"), 2)
+    roi_pct = _safe_roi_pct(total_revenue, total_spend)
+
+    daily = []
+    for ds in sorted(daily_map.keys()):
+        b = daily_map[ds]
+        sp = round(b["spend"], 2)
+        rev = round(b["revenue"], 2)
+        daily.append({
+            **b,
+            "spend": sp,
+            "revenue": rev,
+            "romi_pct": _safe_roi_pct(rev, sp),
+        })
+
+    by_region = sorted(
+        (
+            {
+                **r,
+                "spend": round(r["spend"], 2),
+                "revenue": round(r["revenue"], 2),
+                "cpl": _safe_div(r["spend"], r["leads"]),
+                "share_pct": round((r["leads"] / sum(x["leads"] for x in region_map.values())) * 100, 1)
+                if sum(x["leads"] for x in region_map.values()) > 0
+                else 0.0,
+            }
+            for r in region_map.values()
+        ),
+        key=lambda x: (-x["leads"], -x["spend"]),
+    )
+
+    return {
+        "currency": DISPLAY_CURRENCY,
+        "currency_symbol": "₸",
+        "attribution_window_days": ATTRIBUTION_WINDOW_DAYS,
+        "period": {"from": since.isoformat(), "to": until.isoformat()},
+        "totals": {
+            "spend": total_spend,
+            "impressions": total_impressions,
+            "clicks": total_clicks,
+            "leads": total_meta_leads,
+            "cpl": _safe_div(total_spend, total_meta_leads),
+            "qualified_leads": total_qualified,
+            "cost_per_qualified": _safe_div(total_spend, total_qualified),
+            "purchases": total_purchases,
+            "revenue": total_revenue,
+            "roi_pct": roi_pct,
+            "romi_pct": roi_pct,
+        },
+        "funnel_stages": _build_four_stage_funnel(all_leads, total_spend, total_meta_leads),
+        "by_region": by_region,
+        "by_account": by_account,
+        "daily": daily,
+        "errors": errors,
+    }
+
+
+async def build_creatives_analytics(
+    settings: Settings,
+    storage: Storage,
+    http: httpx.AsyncClient,
+    *,
+    project_id: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> dict[str, Any]:
+    """Раздел 3.2 ТЗ: ROI-аналитика по креативам, воронка по каждому объявлению, превью и график по дням."""
+    since, until = _default_range(settings, date_from, date_to)
+    projects = select_projects(settings, project_id)
+    ensure_mock_leads_seeded(settings, storage, projects)
+
+    items: list[dict[str, Any]] = []
+    daily_map: dict[str, dict[str, Any]] = {}
+    errors: list[dict[str, str]] = []
+
+    for project in projects:
+        proj_leads = _leads_in_range(storage, project.project_id, since, until)
+        leads_by_ad: dict[str, list[dict]] = {}
+        for l in proj_leads:
+            aid = str(l.get("ad_id") or "").strip()
+            if aid:
+                leads_by_ad.setdefault(aid, []).append(l)
+
+        try:
+            meta = get_meta_client(project, settings, http)
+            d_rows = await meta.daily_range(
+                project.meta_ad_account_id or "", since, until, project.lead_action_types
+            )
+            for day, row in d_rows.items():
+                ds = day.isoformat()
+                b = daily_map.setdefault(
+                    ds,
+                    {"date": ds, "spend": 0.0, "leads": 0, "purchases": 0, "revenue": 0.0},
+                )
+                b["spend"] += float(row.spend or 0.0)
+                b["leads"] += int(row.leads or 0)
+
+            for l in proj_leads:
+                ds = str(l.get("created_at") or "")[:10]
+                if ds in daily_map and l.get("stage") == "won":
+                    daily_map[ds]["purchases"] += 1
+                    daily_map[ds]["revenue"] += float(l.get("value") or 0.0)
+
+            ad_rows = await meta.ad_insights_with_creatives(
+                project.meta_ad_account_id or "", since, until, project.lead_action_types
+            )
+            for ad in ad_rows:
+                ad_id = str(ad.get("ad_id") or "")
+                ad_leads = leads_by_ad.get(ad_id, [])
+                spend = round(float(ad.get("spend") or 0.0), 2)
+                leads_cnt = int(ad.get("leads") or 0) or len(ad_leads)
+                qualified_cnt = sum(1 for l in ad_leads if l.get("stage") in ("qualified", "won"))
+                purchases_cnt = sum(1 for l in ad_leads if l.get("stage") == "won")
+                revenue = round(
+                    sum(float(l.get("value") or 0.0) for l in ad_leads if l.get("stage") == "won"),
+                    2,
+                )
+                roi_pct = _safe_roi_pct(revenue, spend)
+                items.append({
+                    "project_id": project.project_id,
+                    "project_name": project.name,
+                    "ad_id": ad_id,
+                    "ad_name": ad.get("ad_name") or ad_id,
+                    "campaign_name": ad.get("campaign_name") or "",
+                    "offer": ad.get("offer") or "",
+                    "audience": ad.get("audience") or "",
+                    "copy_text": ad.get("copy_text") or "",
+                    "preview_url": ad.get("preview_url") or "",
+                    "spend": spend,
+                    "impressions": int(ad.get("impressions") or 0),
+                    "clicks": int(ad.get("clicks") or 0),
+                    "leads": leads_cnt,
+                    "cpl": _safe_div(spend, leads_cnt),
+                    "qualified_leads": qualified_cnt,
+                    "cost_per_qualified": _safe_div(spend, qualified_cnt),
+                    "purchases": purchases_cnt,
+                    "revenue": revenue,
+                    "roi_pct": roi_pct,
+                    "romi_pct": roi_pct,
+                    "currency": DISPLAY_CURRENCY,
+                    "funnel": _build_four_stage_funnel(ad_leads, spend, leads_cnt),
+                })
+        except Exception as e:
+            errors.append({"project_id": project.project_id, "error": f"{type(e).__name__}: {e}"})
+
+    items.sort(key=lambda x: (-x["revenue"], -x["qualified_leads"], -x["leads"], -x["spend"]))
+    daily = [
+        {
+            **daily_map[ds],
+            "spend": round(daily_map[ds]["spend"], 2),
+            "revenue": round(daily_map[ds]["revenue"], 2),
+            "romi_pct": _safe_roi_pct(daily_map[ds]["revenue"], daily_map[ds]["spend"]),
+        }
+        for ds in sorted(daily_map.keys())
+    ]
+
+    return {
+        "currency": DISPLAY_CURRENCY,
+        "currency_symbol": "₸",
+        "period": {"from": since.isoformat(), "to": until.isoformat()},
+        "items": items,
+        "daily": daily,
+        "errors": errors,
+    }
+
+
+def list_analytics_leads(
+    settings: Settings,
+    storage: Storage,
+    *,
+    project_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    stage: str | None = None,
+    capi_status: str | None = None,
+    q: str | None = None,
+    limit: int = 200,
+) -> dict[str, Any]:
+    """Раздел 3.3 ТЗ: единая база заявок (для проектов с CRM и без CRM)."""
+    projects = select_projects(settings, project_id)
+    ensure_mock_leads_seeded(settings, storage, projects)
+
+    rows = storage.list_capi_leads(
+        project_id=project_id,
+        date_from=date_from,
+        date_to=date_to,
+        stage=stage,
+        capi_status=capi_status,
+        q=q,
+        limit=limit,
+    )
+    now = datetime.now(timezone.utc)
+    proj_names = {p.project_id: p.name for p in projects}
+    items = []
+    for r in rows:
+        items.append({
+            **r,
+            "project_name": proj_names.get(r["project_id"], r["project_id"]),
+            "stage_label": STAGE_LABELS.get(r.get("stage") or "new", r.get("stage") or "new"),
+            "within_attribution_window": is_within_attribution_window(r.get("created_at"), now),
+        })
+    return {
+        "currency": DISPLAY_CURRENCY,
+        "currency_symbol": "₸",
+        "attribution_window_days": ATTRIBUTION_WINDOW_DAYS,
+        "count": len(items),
+        "items": items,
+    }
+
+
+def build_capi_monitor(
+    settings: Settings,
+    storage: Storage,
+    *,
+    project_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    status: str | None = None,
+    limit: int = 200,
+) -> dict[str, Any]:
+    """Раздел 3.4 ТЗ: мониторинг отправки событий в Meta CAPI и причины ошибок."""
+    projects = select_projects(settings, project_id)
+    ensure_mock_leads_seeded(settings, storage, projects)
+
+    rows = storage.list_deliveries_filtered(
+        project_id=project_id,
+        date_from=date_from,
+        date_to=date_to,
+        status=status,
+        limit=limit,
+    )
+
+    qualified_sent = 0
+    purchases_sent = 0
+    success_count = 0
+    error_count = 0
+    mock_count = 0
+    dry_run_count = 0
+    reasons: Counter[str] = Counter()
+
+    for r in rows:
+        st = r.get("status") or ""
+        ev_name = r.get("event_name") or ""
+        if ev_name in ("Lead", "LeadSubmitted"):
+            qualified_sent += 1
+        elif ev_name == "Purchase":
+            purchases_sent += 1
+
+        if st == "sent":
+            success_count += 1
+        elif st == "mock":
+            mock_count += 1
+            success_count += 1
+        elif st == "dry_run":
+            dry_run_count += 1
+        elif st == "failed":
+            error_count += 1
+            reason = (r.get("last_error") or "Неизвестная ошибка").strip()
+            reasons[reason[:180]] += 1
+
+    return {
+        "currency": DISPLAY_CURRENCY,
+        "currency_symbol": "₸",
+        "summary": {
+            "total": len(rows),
+            "qualified_sent": qualified_sent,
+            "purchases_sent": purchases_sent,
+            "success_count": success_count,
+            "error_count": error_count,
+            "mock_count": mock_count,
+            "dry_run_count": dry_run_count,
+        },
+        "error_reasons": [
+            {"reason": reason, "count": cnt} for reason, cnt in reasons.most_common(10)
+        ],
+        "deliveries": rows,
+    }

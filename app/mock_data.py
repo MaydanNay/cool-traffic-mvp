@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import random
 from datetime import date, datetime, time, timedelta
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from app.collectors.crm import CrmDaily
@@ -142,7 +143,7 @@ class MockMetaClient:
                 "creative_id": f"cr_{pid}_{idx}",
                 "offer": offer,
                 "audience": audience,
-                "preview_url": f"https://mock.meta.local/previews/{pid}_{suffix}.jpg",
+                "preview_url": _mock_creative_svg(ad_name, offer, idx),
                 "copy_text": copy_text,
                 "spend": spend,
                 "impressions": impressions,
@@ -150,6 +151,65 @@ class MockMetaClient:
                 "leads": leads,
             })
         return rows
+
+    async def region_breakdown(
+        self, account_id: str, since: date, until: date, lead_types: list[str]
+    ) -> list[dict]:
+        """Детерминированная разбивка по регионам Казахстана для MOCK_MODE."""
+        days = max(1, (until - since).days + 1)
+        regions = [
+            ("Алматы", 0.36),
+            ("Астана", 0.27),
+            ("Шымкент", 0.16),
+            ("Караганда", 0.12),
+            ("Атырау", 0.09),
+        ]
+        rng = _rng(self.project.project_id, since, until, "regions")
+        base_spend = rng.uniform(55000, 95000) * (days / 7)
+        base_imp = int(base_spend * rng.uniform(1.8, 3.2))
+        base_leads = max(8, int(base_spend / rng.uniform(1200, 2200)))
+        out = []
+        for region, weight in regions:
+            sp = round(base_spend * weight, 2)
+            imp = int(base_imp * weight)
+            clk = max(1, int(imp * rng.uniform(0.012, 0.024)))
+            ld = max(0, round(base_leads * weight))
+            out.append({
+                "region": region,
+                "spend": sp,
+                "impressions": imp,
+                "clicks": clk,
+                "leads": ld,
+            })
+        return out
+
+
+def _mock_creative_svg(title: str, offer: str, idx: int) -> str:
+    palettes = [
+        ("#0f766e", "#134e4a", "#ccfbf1"),
+        ("#1d4ed8", "#1e3a8a", "#dbeafe"),
+        ("#6d28d9", "#4c1d95", "#ede9fe"),
+        ("#334155", "#0f172a", "#e2e8f0"),
+    ]
+    c1, c2, text_sub = palettes[(idx - 1) % len(palettes)]
+    safe_t = (title or "Креатив")[:26].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    safe_o = (offer or "")[:32].replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200">'
+        f'<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1">'
+        f'<stop offset="0%" stop-color="{c1}"/><stop offset="100%" stop-color="{c2}"/>'
+        f'</linearGradient></defs>'
+        f'<rect width="320" height="200" rx="16" fill="url(#g)"/>'
+        f'<circle cx="280" cy="36" r="52" fill="rgba(255,255,255,0.08)"/>'
+        f'<rect x="20" y="20" width="84" height="22" rx="11" fill="rgba(255,255,255,0.18)"/>'
+        f'<text x="62" y="35" text-anchor="middle" font-family="Arial,sans-serif" font-size="10" font-weight="700" fill="#fff">META ADS</text>'
+        f'<text x="20" y="108" font-family="Arial,sans-serif" font-size="17" font-weight="700" fill="#fff">{safe_t}</text>'
+        f'<text x="20" y="134" font-family="Arial,sans-serif" font-size="12" fill="{text_sub}">{safe_o}</text>'
+        f'<rect x="20" y="152" width="128" height="28" rx="8" fill="#ffffff"/>'
+        f'<text x="84" y="170" text-anchor="middle" font-family="Arial,sans-serif" font-size="11" font-weight="700" fill="{c2}">Написать в WhatsApp</text>'
+        f'</svg>'
+    )
+    return "data:image/svg+xml;utf8," + quote(svg)
 
 
 def seed_mock_sheet(backend, project: Project, settings: Settings) -> None:

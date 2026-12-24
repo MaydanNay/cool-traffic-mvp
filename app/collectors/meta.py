@@ -170,6 +170,10 @@ class MetaSource(Protocol):
         self, account_id: str, since: date, until: date, lead_types: list[str], max_pages: int = 20
     ) -> list[dict[str, Any]]: ...
 
+    async def region_breakdown(
+        self, account_id: str, since: date, until: date, lead_types: list[str]
+    ) -> list[dict[str, Any]]: ...
+
 
 def extract_leads(actions: list[dict] | None, lead_types: list[str]) -> int:
     """Берём первый тип из списка, который присутствует в actions (типы Meta пересекаются)."""
@@ -446,6 +450,31 @@ class MetaClient:
                 "leads": leads,
             })
         return result
+
+    async def region_breakdown(
+        self, account_id: str, since: date, until: date, lead_types: list[str]
+    ) -> list[dict[str, Any]]:
+        """Выгружает разбивку показов, кликов, расхода и лидов по регионам (breakdowns=region)."""
+        rows = await self._paginate(
+            f"act_{account_id}/insights",
+            {
+                "fields": "region,spend,impressions,clicks,actions",
+                "breakdowns": "region",
+                "time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
+                "limit": 100,
+            },
+            max_pages=5,
+        )
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            out.append({
+                "region": str(r.get("region") or "Не указан"),
+                "spend": round(float(r.get("spend") or 0.0), 2),
+                "impressions": int(r.get("impressions") or 0),
+                "clicks": int(r.get("clicks") or 0),
+                "leads": extract_leads(r.get("actions"), lead_types),
+            })
+        return sorted(out, key=lambda x: (-x["leads"], -x["spend"]))
 
 
 def _format_targeting_summary(targeting: dict[str, Any]) -> str:
