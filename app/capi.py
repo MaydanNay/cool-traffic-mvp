@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 
 ACTION_SOURCE_BY_ORIGIN = {
     "web": "website",
+    "manual": "website",
     "meta_leadgen": "system_generated",
     "crm": "system_generated",
     "whatsapp": "business_messaging",
@@ -50,6 +51,7 @@ def build_capi_payload(
     fbp: str | None = None,
     ctwa_clid: str | None = None,
     messaging_channel: str | None = None,
+    lead_event_source: str | None = None,
     test_event_code: str | None = None,
 ) -> dict[str, Any]:
     """Собирает и валидирует payload события для Meta Graph API /{pixel_id}/events."""
@@ -73,16 +75,21 @@ def build_capi_payload(
         raise ValueError("user_data пуст: нужен хотя бы phone_hash, email_hash, fbc, fbp или ctwa_clid")
 
     action_source = ACTION_SOURCE_BY_ORIGIN.get(source, "other")
+    custom_data: dict[str, Any] = {
+        "currency": (currency or "KZT").upper(),
+        "value": round(float(value or 0.0), 2),
+    }
+    if action_source == "system_generated":
+        custom_data["event_source"] = "crm"
+        custom_data["lead_event_source"] = (lead_event_source or "maydi CRM").strip()
+
     event_obj: dict[str, Any] = {
         "event_name": event_name,
         "event_time": event_time,
         "event_id": event_id,
         "action_source": action_source,
         "user_data": user_data,
-        "custom_data": {
-            "currency": (currency or "KZT").upper(),
-            "value": round(float(value or 0.0), 2),
-        },
+        "custom_data": custom_data,
     }
     if action_source == "business_messaging":
         channel = messaging_channel or (source if source in ("whatsapp", "instagram") else None)

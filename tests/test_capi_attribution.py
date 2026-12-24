@@ -315,6 +315,35 @@ def test_capi_business_messaging_payload_and_ctwa_clid():
     assert ev["user_data"] == {"ctwa_clid": "ctwa_xyz_123"}
 
 
+def test_capi_crm_and_manual_payloads():
+    crm_payload = build_capi_payload(
+        event_id="crm:lead:1",
+        event_name="Lead",
+        event_time=1734700000,
+        source="crm",
+        currency="KZT",
+        value=0.0,
+        phone_hash=hash_phone("+77010009988"),
+    )
+    crm_ev = crm_payload["data"][0]
+    assert crm_ev["action_source"] == "system_generated"
+    assert crm_ev["custom_data"]["event_source"] == "crm"
+    assert crm_ev["custom_data"]["lead_event_source"] == "maydi CRM"
+
+    manual_payload = build_capi_payload(
+        event_id="manual:lead:1",
+        event_name="Lead",
+        event_time=1734700000,
+        source="manual",
+        currency="KZT",
+        value=0.0,
+        phone_hash=hash_phone("+77010009988"),
+    )
+    manual_ev = manual_payload["data"][0]
+    assert manual_ev["action_source"] == "website"
+    assert "event_source" not in manual_ev["custom_data"]
+
+
 def test_wa_ig_webhook_ingests_and_updates_phone_hash(tmp_path, monkeypatch):
     monkeypatch.setenv("MOCK_MODE", "true")
     monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "state.db"))
