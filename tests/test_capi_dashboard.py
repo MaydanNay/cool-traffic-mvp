@@ -294,3 +294,56 @@ def test_capi_disabled_returns_disabled_without_error_row(tmp_path):
     assert res["status"] == "disabled"
     assert st.list_deliveries("p_off") == []
 
+
+def test_meta_region_breakdown_excludes_region_from_fields():
+    import asyncio
+    from datetime import date
+    from app.collectors.meta import MetaClient
+
+    captured: list[dict[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(dict(request.url.params))
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "region": "Almaty",
+                        "spend": "12.50",
+                        "impressions": "1000",
+                        "clicks": "40",
+                        "actions": [{"action_type": "lead", "value": "3"}],
+                    },
+                    {
+                        "region": "Astana",
+                        "spend": "8.00",
+                        "impressions": "600",
+                        "clicks": "20",
+                        "actions": [{"action_type": "lead", "value": "1"}],
+                    },
+                ]
+            },
+        )
+
+    async def _run():
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as http:
+            client = MetaClient("dummy-token", "v23.0", http)
+            return await client.region_breakdown(
+                "3571933976357282",
+                date(2026, 12, 1),
+                date(2026, 12, 14),
+                ["lead"],
+            )
+
+    rows = asyncio.run(_run())
+    assert len(captured) == 1
+    assert captured[0]["breakdowns"] == "region"
+    assert "region" not in captured[0]["fields"].split(",")
+    assert rows == [
+        {"region": "Almaty", "spend": 12.5, "impressions": 1000, "clicks": 40, "leads": 3},
+        {"region": "Astana", "spend": 8.0, "impressions": 600, "clicks": 20, "leads": 1},
+    ]
+
+

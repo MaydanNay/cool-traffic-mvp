@@ -458,7 +458,7 @@ class MetaClient:
         rows = await self._paginate(
             f"act_{account_id}/insights",
             {
-                "fields": "region,spend,impressions,clicks,actions",
+                "fields": "spend,impressions,clicks,actions",
                 "breakdowns": "region",
                 "time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
                 "limit": 100,
