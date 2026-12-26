@@ -177,6 +177,7 @@ def test_capi_disabled_by_default_and_endpoints(tmp_path, monkeypatch):
     monkeypatch.setenv("MOCK_MODE", "true")
     monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "state.db"))
     monkeypatch.setenv("SCHEDULER_ENABLED", "false")
+    monkeypatch.setenv("API_TOKEN", "")
 
     with TestClient(app) as c:
         r = c.post("/run/capi-sync")

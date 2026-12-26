@@ -16,6 +16,8 @@ def test_onboarding_mock_mode_and_idempotency(tmp_path, monkeypatch):
     monkeypatch.setenv("MOCK_MODE", "true")
     monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "state.db"))
     monkeypatch.setenv("SCHEDULER_ENABLED", "false")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setenv("ONBOARDING_WEBHOOK_SECRET", "")
     monkeypatch.setenv("TELEGRAM_FORUM_GROUP_ID", "-1001234567890")
     monkeypatch.setenv("GOOGLE_SHARE_EMAILS", "team@cooltraffic.ru,bad-email")
 
@@ -61,6 +63,8 @@ def test_onboarding_dry_run_mode(tmp_path, monkeypatch):
     monkeypatch.setenv("DRY_RUN", "true")
     monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "state.db"))
     monkeypatch.setenv("SCHEDULER_ENABLED", "false")
+    monkeypatch.setenv("API_TOKEN", "")
+    monkeypatch.setenv("ONBOARDING_WEBHOOK_SECRET", "")
     monkeypatch.setenv("TELEGRAM_ADMIN_CHAT_ID", "-100999")
 
     with TestClient(app) as c:
