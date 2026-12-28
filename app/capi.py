@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from app.attribution import match_conversion_to_lead
+from app.attribution import find_conversion_lead, match_conversion_to_lead
 from app.config import Project, Settings, select_projects
 from app.storage import Storage
 
@@ -274,6 +274,23 @@ async def sync_capi(
             value = float(raw.get("value") or 0.0)
             currency = raw.get("currency") or project.currency
 
+            # Продажу и квал. лид из CRM сервис отправляет сразу, под номером заявки. Здесь только повторяем
+            # неудачные под тем же номером: с другим Meta посчитала бы вторую покупку.
+            send_id = ev_id
+            lead = find_conversion_lead(storage, ev, raw)
+            if lead:
+                stage = "won" if event_name == "Purchase" else "qualified"
+                if stage == "won" and lead["stage"] != "won":
+                    continue  # продажу отменили
+                if lead.get("capi_status") == "out_of_window":
+                    continue
+                send_id = f"capi:{project.project_id}:lead:{lead['id']}:{stage}"
+                if (deliveries.get(send_id) or {}).get("status") == "sent":
+                    dup_list.append(ev_id)
+                    continue
+                if stage == "won":
+                    value, currency = float(lead.get("value") or 0.0), "KZT"
+
             # Для CRM-оплаты обогащаем fbc/fbp/email_hash/ctwa_clid из сматченного лида
             fbc, fbp = ev.get("fbc"), ev.get("fbp")
             phone_hash, email_hash = ev.get("phone_hash"), ev.get("email_hash")
@@ -304,7 +321,7 @@ async def sync_capi(
                     storage,
                     http,
                     project,
-                    event_id=ev_id,
+                    event_id=send_id,
                     event_name=event_name,
                     value=value,
                     currency=currency,
@@ -318,6 +335,10 @@ async def sync_capi(
                     messaging_channel=messaging_channel,
                 )
                 st = res["status"]
+                if lead and st == "sent":
+                    storage.update_capi_lead_stage(
+                        lead["id"], stage=lead["stage"], capi_status="sent", clear_error=True
+                    )
                 if st == "sent":
                     sent_list.append(ev_id)
                 elif st == "dry_run":

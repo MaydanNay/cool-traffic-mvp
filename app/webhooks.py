@@ -487,7 +487,7 @@ class WaIgEventIn(BaseModel):
     event_id: str
     project_id: str | None = None
     source: Literal["whatsapp", "instagram", "web", "meta_leadgen", "crm"] = "whatsapp"
-    event_type: Literal["inbound_message", "lead_captured", "qualified_lead", "purchase"] = "inbound_message"
+    event_type: Literal["inbound_message", "lead_captured", "qualified_lead", "purchase", "sale_cancelled"] = "inbound_message"
     platform_user_id: str
     name: str | None = None
     phone: str | None = None
@@ -515,6 +515,20 @@ def _check_api_key(settings: Settings, request: Request) -> None:
         raise HTTPException(status_code=403, detail="Неверный X-API-Key")
 
 
+def _cancel_sale(storage, project_id: str, external_id: str, event: WaIgEventIn) -> dict[str, Any]:
+    """Сделку вернули из «Успешно»: убираем доход. Отозвать покупку, уже отправленную в Meta, нельзя."""
+    lead = storage.find_capi_lead_by_external(project_id, external_id)
+    p_hash = event.phone_hash or (hash_phone(event.phone) if event.phone else None)
+    if not lead and p_hash:
+        lead = storage.find_capi_lead_by_phone_hash(project_id, p_hash)
+    base = {"event_id": event.event_id, "project_id": project_id, "lead_id": lead["id"] if lead else None}
+    if not lead or lead["stage"] != "won":
+        return {**base, "status": "unchanged"}
+    stage = event.stage if event.stage in ("new", "in_progress", "qualified", "lost") else "in_progress"
+    storage.update_capi_lead_stage(lead["id"], stage=stage, value=0.0)
+    return {**base, "status": "cancelled"}
+
+
 @router.post("/wa-ig/{project_id}")
 async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Request):
     """Принимает события диалогов, атрибуции и конверсий (qualified_lead / purchase) из CRM и agent-web."""
@@ -523,6 +537,8 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
     project = _project(rt.settings, project_id)
 
     external_id = f"{event.source}:{event.platform_user_id}"
+    if event.event_type == "sale_cancelled":
+        return _cancel_sale(rt.storage, project.project_id, external_id, event)
     created_at = _parse_meta_time(event.timestamp) if event.timestamp else datetime.now(timezone.utc)
     raw_event_name = (
         "Purchase"
