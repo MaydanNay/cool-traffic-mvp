@@ -55,6 +55,9 @@ ALIASES: dict[str, tuple[str, ...]] = {
     "utm_content": ("utm_content",),
     "utm_term": ("utm_term",),
     "fbclid": ("fbclid",),
+    "region": ("region", "city", "город", "регион"),
+    "ad_id": ("ad_id",),
+    "campaign_id": ("campaign_id",),
     "comment": ("comment", "комментарий", "message", "сообщение", "text"),
 }
 # Служебные поля, которые не нужно переносить в комментарий
@@ -75,10 +78,25 @@ class Lead:
     utm_term: str = ""
     fbclid: str = ""
     comment: str = ""
+    region: str = ""
+    ad_id: str = ""
+    campaign_id: str = ""
 
     def to_row(self, settings: Settings) -> dict[str, Any]:
-        row = asdict(self)
-        row["created_at"] = self.created_at.astimezone(settings.tz).strftime("%Y-%m-%d %H:%M:%S")
+        row = {
+            "external_id": self.external_id,
+            "created_at": self.created_at.astimezone(settings.tz).strftime("%Y-%m-%d %H:%M:%S"),
+            "name": self.name,
+            "phone": self.phone,
+            "source": self.source,
+            "utm_source": self.utm_source,
+            "utm_medium": self.utm_medium,
+            "utm_campaign": self.utm_campaign,
+            "utm_content": self.utm_content,
+            "utm_term": self.utm_term,
+            "fbclid": self.fbclid,
+            "comment": self.comment,
+        }
         return row
 
 
@@ -202,6 +220,9 @@ def build_site_lead(payload: dict[str, Any], settings: Settings, now: datetime |
         utm_term=values["utm_term"],
         fbclid=values["fbclid"],
         comment=_clip(comment, COMMENT_LIMIT),
+        region=values["region"],
+        ad_id=values["ad_id"],
+        campaign_id=values["campaign_id"],
     )
 
 
@@ -253,6 +274,9 @@ def build_meta_lead(data: dict[str, Any], leadgen_id: str) -> Lead:
         utm_content=_clip(data.get("ad_name")),
         utm_term=_clip(data.get("adset_name")),
         comment=_clip("\n".join(extras), COMMENT_LIMIT),
+        region=_clip(fields.get("city") or fields.get("region") or ""),
+        ad_id=_clip(data.get("ad_id")),
+        campaign_id=_clip(data.get("campaign_id")),
     )
 
 
@@ -320,6 +344,8 @@ async def process_lead(
                     project_id=pid,
                     source=src,
                     external_id=external_id,
+                    ad_id=lead.ad_id or None,
+                    campaign_id=lead.campaign_id or None,
                     fbclid=lead.fbclid or None,
                     phone=lead.phone or None,
                     created_at=lead.created_at,
@@ -328,6 +354,28 @@ async def process_lead(
             )
         except Exception as e:
             log.warning("Атрибуция %s/%s не записана: %s", pid, external_id, e)
+    # Сохраняем заявки с сайтов и Meta Lead Ads в единую базу capi_leads (для проектов с CRM и без CRM)
+    try:
+        lead_src = "meta_leadgen" if (external_id.startswith("meta:") or lead.source.startswith("Meta Lead Ads")) else "web"
+        storage.upsert_capi_lead(
+            project_id=pid,
+            external_id=external_id,
+            source=lead_src,
+            crm_mode="manual" if project.crm_type == "none" else "crm",
+            lead_name=lead.name or None,
+            phone=lead.phone or None,
+            phone_hash=hash_phone(lead.phone) if lead.phone else None,
+            region=lead.region or None,
+            ad_id=lead.ad_id or None,
+            ad_name=lead.utm_content or None,
+            campaign_id=lead.campaign_id or None,
+            campaign_name=lead.utm_campaign or None,
+            stage="new",
+            currency=DISPLAY_CURRENCY,
+            created_at=lead.created_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        )
+    except Exception as e:
+        log.warning("Запись %s/%s в capi_leads не удалась: %s", pid, external_id, e)
     log.info("Лид %s/%s записан в «%s», строка %s", pid, external_id, project.leads_sheet_tab_name, row)
     return {"status": "ok", "external_id": external_id, "row": row, "telegram": telegram}
 
@@ -498,6 +546,8 @@ class WaIgEventIn(BaseModel):
     campaign_id: str | None = None
     campaign_name: str | None = None
     ctwa_clid: str | None = None
+    page_id: str | None = None
+    meta_lead_id: str | None = None
     source_id: str | None = None
     stage: str | None = None
     value: float | None = None
@@ -540,50 +590,45 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
     if event.event_type == "sale_cancelled":
         return _cancel_sale(rt.storage, project.project_id, external_id, event)
     created_at = _parse_meta_time(event.timestamp) if event.timestamp else datetime.now(timezone.utc)
+    p_hash = event.phone_hash or (hash_phone(event.phone) if event.phone else None)
+
+    # Сначала находим/обновляем заявку, чтобы сохранить канонический capi_event_id и effective_source
+    existing_lead = rt.storage.find_capi_lead_by_external(project.project_id, external_id)
+    if not existing_lead and p_hash and event.event_type in ("qualified_lead", "purchase"):
+        existing_lead = rt.storage.find_capi_lead_by_phone_hash(project.project_id, p_hash)
+
+    lead_ext_id = existing_lead["external_id"] if existing_lead else external_id
+    effective_source = (
+        "whatsapp"
+        if (event.source == "crm" and (event.ctwa_clid or (existing_lead or {}).get("ctwa_clid")))
+        else event.source
+    )
+    effective_qual_name = (
+        project.whatsapp_qualified_event(rt.settings)
+        if effective_source == "whatsapp"
+        else "Lead"
+    )
     raw_event_name = (
         "Purchase"
         if event.event_type == "purchase"
-        else ("Lead" if event.event_type == "qualified_lead" else None)
+        else (effective_qual_name if event.event_type == "qualified_lead" else None)
     )
     raw_payload: dict[str, Any] = {
         "event_type": event.event_type,
         "platform_user_id": event.platform_user_id,
         "phone": event.phone,
         "ctwa_clid": event.ctwa_clid,
+        "page_id": event.page_id,
+        "meta_lead_id": event.meta_lead_id,
         "source_id": event.source_id,
         "stage": event.stage,
         "value": float(event.value or 0.0),
         "currency": (event.currency or DISPLAY_CURRENCY).upper(),
-        "messaging_channel": event.source if event.source in ("whatsapp", "instagram") else None,
+        "messaging_channel": effective_source if effective_source in ("whatsapp", "instagram") else None,
         "raw_referral": event.raw_referral or {},
     }
     if raw_event_name:
         raw_payload["event_name"] = raw_event_name
-
-    inserted = ingest_attribution_event(
-        rt.storage,
-        AttributionInput(
-            event_id=event.event_id,
-            project_id=project.project_id,
-            source=event.source,
-            external_id=external_id,
-            ad_id=event.ad_id,
-            campaign_id=event.campaign_id,
-            phone=event.phone,
-            value=float(event.value or 0.0),
-            currency=(event.currency or DISPLAY_CURRENCY).upper(),
-            event_name=raw_event_name or "Lead",
-            created_at=created_at,
-            raw_payload=raw_payload,
-        ),
-    )
-
-    p_hash = event.phone_hash or (hash_phone(event.phone) if event.phone else None)
-    phone_updated = 0
-    if p_hash:
-        phone_updated = rt.storage.update_attribution_phone_hash(
-            project.project_id, external_id, p_hash
-        )
 
     # Синхронизируем заявку в единую базу capi_leads
     stage_map = {
@@ -593,11 +638,6 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
         "purchase": "won",
     }
     lead_stage = stage_map.get(event.event_type, "new")
-    existing_lead = rt.storage.find_capi_lead_by_external(project.project_id, external_id)
-    if not existing_lead and p_hash and event.event_type in ("qualified_lead", "purchase"):
-        existing_lead = rt.storage.find_capi_lead_by_phone_hash(project.project_id, p_hash)
-
-    lead_ext_id = existing_lead["external_id"] if existing_lead else external_id
     lead_row = rt.storage.upsert_capi_lead(
         project_id=project.project_id,
         external_id=lead_ext_id,
@@ -622,9 +662,38 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
     if event.event_type == "purchase" and event.value == 0 and lead_row["value"]:
         lead_row = rt.storage.update_capi_lead_stage(lead_row["id"], value=0.0) or lead_row
 
-    capi_result: dict[str, Any] | None = None
+    raw_payload["capi_lead_id"] = lead_row["id"]
+    target_stage: Literal["qualified", "won"] | None = None
     if event.event_type in ("qualified_lead", "purchase"):
         target_stage = "won" if event.event_type == "purchase" else "qualified"
+        raw_payload["capi_event_id"] = f"capi:{project.project_id}:lead:{lead_row['id']}:{target_stage}"
+
+    inserted = ingest_attribution_event(
+        rt.storage,
+        AttributionInput(
+            event_id=event.event_id,
+            project_id=project.project_id,
+            source=event.source,
+            external_id=lead_ext_id,
+            ad_id=event.ad_id,
+            campaign_id=event.campaign_id,
+            phone=event.phone,
+            value=float(event.value or 0.0),
+            currency=(event.currency or DISPLAY_CURRENCY).upper(),
+            event_name=raw_event_name or "Lead",
+            created_at=created_at,
+            raw_payload=raw_payload,
+        ),
+    )
+
+    phone_updated = 0
+    if p_hash:
+        phone_updated = rt.storage.update_attribution_phone_hash(
+            project.project_id, lead_ext_id, p_hash
+        )
+
+    capi_result: dict[str, Any] | None = None
+    if target_stage is not None:
         capi_result = await dispatch_lead_capi_conversion(
             rt.settings,
             rt.storage,
@@ -634,6 +703,8 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
             target_stage,
             event_time=created_at,
             preserve_higher_stage=True,
+            page_id=event.page_id,
+            meta_lead_id=event.meta_lead_id,
         )
 
     return {

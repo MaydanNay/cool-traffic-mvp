@@ -7,6 +7,7 @@ Meta отдаёт суммы в валюте кабинета. Курс берё
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date, datetime
 from typing import Any
 from xml.etree import ElementTree
@@ -38,7 +39,7 @@ def parse_manual_rates(raw: str | None) -> dict[str, float]:
             rate = float(value)
         except ValueError:
             rate = 0.0
-        if rate > 0 and code.strip():
+        if math.isfinite(rate) and rate > 0 and code.strip():
             rates[code.strip().upper()] = rate
         else:
             log.warning("FX_RATES_KZT: не разобрано значение %r, ожидается USD=520.5", part.strip())
@@ -53,7 +54,7 @@ def parse_nbk_rates(xml_text: str) -> dict[str, float]:
             rate = float(item.findtext("description") or 0) / float(item.findtext("quant") or 1)
         except (ValueError, ZeroDivisionError):
             continue
-        if code and rate > 0:
+        if code and math.isfinite(rate) and rate > 0:
             rates[code] = rate
     return rates
 
