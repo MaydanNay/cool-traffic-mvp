@@ -261,14 +261,17 @@ async def sync_capi(
             except Exception:
                 raw = {}
 
+            # Сообщения из мессенджеров нужны только для атрибуции. Лид в Meta уходит один раз на клиента,
+            # когда он стал квалифицированным: иначе каждое сообщение считалось бы новым лидом.
+            if raw.get("event_type") in ("inbound_message", "lead_captured"):
+                continue
+
             is_crm = ev.get("source") == "crm"
             raw_event_type = raw.get("event_type")
             if raw.get("event_name"):
                 event_name = raw["event_name"]
             elif raw_event_type == "purchase" or is_crm:
                 event_name = "Purchase"
-            elif raw_event_type == "qualified_lead":
-                event_name = "Lead"
             else:
                 event_name = "Lead"
             value = float(raw.get("value") or 0.0)

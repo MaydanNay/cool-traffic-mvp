@@ -415,6 +415,8 @@ SCHEDULER_ENABLED=true
   * Если в первом событии (`inbound_message`) из Instagram телефона не было, а в последующем (`lead_captured`) телефон появился, `phone_hash` дозаписывается в предыдущие события того же диалога без перезатирания уже существующего значения.
   * Для `whatsapp` / `instagram` CAPI-события формируются с `action_source="business_messaging"`, `messaging_channel` и `user_data.ctwa_clid`.
 
+* **Что уходит в Meta:** `inbound_message` и `lead_captured` сохраняются только для атрибуции. `Lead` отправляется один раз на клиента по событию `qualified_lead`, `Purchase` один раз по событию `purchase`. Если клиент стал квалифицированным позже 7 дней после первого обращения, `Lead` не отправляется.
+
 ### Экран «Реклама» (`GET /analytics/ads`)
 
 Кампании, группы и объявления Meta за период вместе с квал. лидами, продажами и ROAS. Параметры: `project_id`, `workspace_id`, `date_from`, `date_to`, `refresh=true` (мимо пятиминутного кеша Meta).
