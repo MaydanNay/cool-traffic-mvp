@@ -477,8 +477,9 @@ async def analytics_leads(
     capi_status: str | None = None,
     q: str | None = None,
     limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
 ) -> dict:
-    """Раздел 3.3 ТЗ: единая база заявок (для проектов с CRM и без CRM)."""
+    """Раздел 3.3 ТЗ: единая база заявок (для проектов с CRM и без CRM) с пагинацией."""
     if project_id:
         try:
             select_projects_for_workspace(rt.settings, project_id, workspace_id)
@@ -487,15 +488,19 @@ async def analytics_leads(
     return capi_dashboard.list_analytics_leads(
         rt.settings, rt.storage,
         project_id=project_id, workspace_id=workspace_id, date_from=date_from, date_to=date_to,
-        stage=stage, capi_status=capi_status, q=q, limit=limit,
+        stage=stage, capi_status=capi_status, q=q, limit=limit, offset=offset,
     )
 
 
 @app.post("/analytics/leads", dependencies=[Depends(require_token)])
-async def analytics_lead_create(payload: CapiLeadCreateIn, rt: Runtime = Depends(get_runtime)) -> dict:
+async def analytics_lead_create(
+    payload: CapiLeadCreateIn,
+    workspace_id: str | None = None,
+    rt: Runtime = Depends(get_runtime),
+) -> dict:
     """Ручное создание заявки в единой базе (для проектов без CRM)."""
     try:
-        project = select_projects(rt.settings, payload.project_id)[0]
+        project = select_projects_for_workspace(rt.settings, payload.project_id, workspace_id)[0]
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e.args[0]))
     ext_id = f"manual:{payload.project_id}:{int(datetime.now().timestamp() * 1000)}"
@@ -577,6 +582,24 @@ async def analytics_capi_monitor(
         project_id=project_id, workspace_id=workspace_id, date_from=date_from, date_to=date_to,
         status=status, limit=limit,
     )
+
+
+@app.get("/analytics/capi/permissions", dependencies=[Depends(require_token)])
+async def analytics_capi_permissions(
+    rt: Runtime = Depends(get_runtime),
+    project_id: str | None = None,
+    workspace_id: str | None = None,
+) -> dict:
+    """Проверяет scope whatsapp_business_manage_events и наличие dataset/pixel/page ID без утечки токена."""
+    try:
+        projs = select_projects_for_workspace(rt.settings, project_id, workspace_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e.args[0]))
+    checks = [
+        await capi.check_capi_permissions(rt.settings, rt.http, p)
+        for p in projs
+    ]
+    return {"projects": checks}
 
 
 @app.post("/onboarding/brief", dependencies=[Depends(require_onboarding_auth)])

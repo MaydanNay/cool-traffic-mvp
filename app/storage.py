@@ -165,6 +165,7 @@ CREATE TABLE IF NOT EXISTS capi_leads (
     purchase_event_id     TEXT,
     capi_status           TEXT NOT NULL DEFAULT 'not_sent',
     capi_error            TEXT,
+    closed_at             TEXT,
     created_at            TEXT NOT NULL,
     updated_at            TEXT NOT NULL,
     UNIQUE (project_id, external_id)
@@ -190,6 +191,9 @@ class Storage:
         with closing(self._conn()) as conn, conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(capi_leads)").fetchall()}
+            if "closed_at" not in cols:
+                conn.execute("ALTER TABLE capi_leads ADD COLUMN closed_at TEXT")
             # Один раз: CRM присылала суммы в тенге с подписью RUB. Меняем подпись, суммы те же.
             if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
                 conn.execute("UPDATE capi_leads SET currency='KZT' WHERE currency='RUB'")
@@ -518,7 +522,7 @@ class Storage:
             params.append(date_to)
         if status:
             if status == "ok":
-                clauses.append("status IN ('sent', 'mock')")
+                clauses.append("status='sent'")
             elif status == "error":
                 clauses.append("status='failed'")
             elif status == "test":
@@ -578,6 +582,7 @@ class Storage:
         purchase_event_id: str | None = None,
         capi_status: str | None = None,
         capi_error: str | None = None,
+        closed_at: str | None = None,
         created_at: str | None = None,
     ) -> dict:
         """Идемпотентно создаёт или обновляет заявку в единой базе capi_leads,
@@ -586,13 +591,14 @@ class Storage:
         c_at = created_at or now_iso
         existing = self.find_capi_lead_by_external(project_id, external_id)
         if not existing:
+            init_closed = closed_at or (now_iso if stage == "won" else None)
             self._exec(
                 """INSERT INTO capi_leads(
                     project_id, external_id, source, crm_mode, lead_name, phone, phone_hash,
                     region, ad_id, ad_name, campaign_id, campaign_name, ctwa_clid,
                     stage, value, currency, qualified_event_id, purchase_event_id,
-                    capi_status, capi_error, created_at, updated_at
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    capi_status, capi_error, closed_at, created_at, updated_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (
                     project_id,
                     external_id,
@@ -614,6 +620,7 @@ class Storage:
                     purchase_event_id,
                     capi_status or "not_sent",
                     capi_error,
+                    init_closed,
                     c_at,
                     now_iso,
                 ),
@@ -636,6 +643,10 @@ class Storage:
         )
         # Валюта относится к сумме: сообщение без суммы не должно менять валюту прежней покупки
         next_currency = currency if value is not None and float(value) > 0 else existing.get("currency")
+        if next_stage == "won":
+            next_closed_at = existing.get("closed_at") or closed_at or now_iso
+        else:
+            next_closed_at = None
         self._exec(
             """UPDATE capi_leads SET
                 source = COALESCE(NULLIF(?, ''), source),
@@ -656,6 +667,7 @@ class Storage:
                 purchase_event_id = COALESCE(purchase_event_id, ?),
                 capi_status = COALESCE(?, capi_status),
                 capi_error = COALESCE(?, capi_error),
+                closed_at = ?,
                 updated_at = ?
                WHERE id = ?""",
             (
@@ -677,6 +689,7 @@ class Storage:
                 purchase_event_id,
                 capi_status,
                 capi_error,
+                next_closed_at,
                 now_iso,
                 existing["id"],
             ),
@@ -694,6 +707,7 @@ class Storage:
         purchase_event_id: str | None = None,
         capi_status: str | None = None,
         capi_error: str | None = None,
+        closed_at: str | None = None,
         clear_error: bool = False,
     ) -> dict | None:
         """Обновляет этап воронки и статус отправки CAPI для заявки (не затирая event_id).
@@ -709,11 +723,16 @@ class Storage:
         next_p_id = existing.get("purchase_event_id") or purchase_event_id
         next_status = capi_status if capi_status is not None else existing.get("capi_status") or "not_sent"
         next_error = None if clear_error else (capi_error if capi_error is not None else existing.get("capi_error"))
+        now_iso = _iso(utcnow())
+        if stage == "won":
+            next_closed_at = existing.get("closed_at") or closed_at or now_iso
+        else:
+            next_closed_at = None
         self._exec(
             """UPDATE capi_leads SET
                 stage=?, value=?, currency=?,
                 qualified_event_id=?, purchase_event_id=?,
-                capi_status=?, capi_error=?, updated_at=?
+                capi_status=?, capi_error=?, closed_at=?, updated_at=?
                WHERE id=?""",
             (
                 stage,
@@ -723,11 +742,24 @@ class Storage:
                 next_p_id,
                 next_status,
                 next_error,
-                _iso(utcnow()),
+                next_closed_at,
+                now_iso,
                 lead_id,
             ),
         )
         return self.get_capi_lead(lead_id)
+
+    def capi_leads_for_analytics(self, project_id: str, start: datetime, end: datetime) -> list[dict]:
+        """Возвращает заявки, созданные ИЛИ оплаченные (closed_at) в [start, end)."""
+        s_iso, e_iso = _iso(start), _iso(end)
+        rows = self._query(
+            "SELECT * FROM capi_leads WHERE project_id=? AND ("
+            "(datetime(created_at) >= datetime(?) AND datetime(created_at) < datetime(?)) OR "
+            "(closed_at IS NOT NULL AND datetime(closed_at) >= datetime(?) AND datetime(closed_at) < datetime(?))"
+            ") ORDER BY created_at DESC, id DESC",
+            (project_id, s_iso, e_iso, s_iso, e_iso),
+        )
+        return [dict(r) for r in rows]
 
     def capi_leads_created_between(self, project_id: str, start: datetime, end: datetime) -> list[dict]:
         """Все заявки проекта за [start, end) без ограничения по числу: по ним считаются итоги."""
@@ -739,7 +771,7 @@ class Storage:
         )
         return [dict(r) for r in rows]
 
-    def list_capi_leads(
+    def _capi_leads_where(
         self,
         *,
         project_id: str | None = None,
@@ -749,9 +781,7 @@ class Storage:
         stage: str | None = None,
         capi_status: str | None = None,
         q: str | None = None,
-        limit: int = 200,
-    ) -> list[dict]:
-        """Возвращает заявки с фильтрами по проекту, датам, этапу, статусу CAPI и поиску."""
+    ) -> tuple[str, list[Any]] | None:
         clauses: list[str] = []
         params: list[Any] = []
         if project_id:
@@ -759,7 +789,7 @@ class Storage:
             params.append(project_id)
         elif project_ids is not None:
             if not project_ids:
-                return []
+                return None
             placeholders = ",".join("?" for _ in project_ids)
             clauses.append(f"project_id IN ({placeholders})")
             params.extend(project_ids)
@@ -774,7 +804,9 @@ class Storage:
             params.append(stage)
         if capi_status:
             if capi_status == "ok":
-                clauses.append("capi_status IN ('sent', 'mock', 'dry_run')")
+                clauses.append("capi_status='sent'")
+            elif capi_status == "test":
+                clauses.append("capi_status IN ('mock', 'dry_run')")
             elif capi_status == "error":
                 clauses.append("capi_status IN ('failed', 'out_of_window')")
             else:
@@ -789,12 +821,82 @@ class Storage:
             )
             params.extend([like, like, like, like, like])
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return where, params
+
+    def count_capi_leads(
+        self,
+        *,
+        project_id: str | None = None,
+        project_ids: list[str] | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        stage: str | None = None,
+        capi_status: str | None = None,
+        q: str | None = None,
+    ) -> int:
+        built = self._capi_leads_where(
+            project_id=project_id,
+            project_ids=project_ids,
+            date_from=date_from,
+            date_to=date_to,
+            stage=stage,
+            capi_status=capi_status,
+            q=q,
+        )
+        if built is None:
+            return 0
+        where, params = built
+        rows = self._query(f"SELECT COUNT(*) AS cnt FROM capi_leads {where}", tuple(params))
+        return int(rows[0]["cnt"]) if rows else 0
+
+    def list_capi_leads(
+        self,
+        *,
+        project_id: str | None = None,
+        project_ids: list[str] | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        stage: str | None = None,
+        capi_status: str | None = None,
+        q: str | None = None,
+        limit: int = 200,
+        offset: int = 0,
+    ) -> list[dict]:
+        """Возвращает заявки с фильтрами по проекту, датам, этапу, статусу CAPI, поиску и пагинацией."""
+        built = self._capi_leads_where(
+            project_id=project_id,
+            project_ids=project_ids,
+            date_from=date_from,
+            date_to=date_to,
+            stage=stage,
+            capi_status=capi_status,
+            q=q,
+        )
+        if built is None:
+            return []
+        where, params = built
         params.append(max(1, min(int(limit), 500)))
+        params.append(max(0, int(offset)))
         rows = self._query(
-            f"SELECT * FROM capi_leads {where} ORDER BY created_at DESC, id DESC LIMIT ?",
+            f"SELECT * FROM capi_leads {where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             tuple(params),
         )
         return [dict(r) for r in rows]
+
+    def get_cached_creative_previews(self, project_id: str) -> dict[str, str]:
+        """Возвращает последние известные непустые preview_url по ad_id из creative_playbooks."""
+        rows = self._query(
+            """SELECT ad_id, preview_url FROM creative_playbooks
+               WHERE project_id=? AND preview_url IS NOT NULL AND preview_url != ''
+               ORDER BY period_to DESC, id DESC""",
+            (project_id,),
+        )
+        out: dict[str, str] = {}
+        for r in rows:
+            aid = str(r["ad_id"] or "").strip()
+            if aid and aid not in out:
+                out[aid] = str(r["preview_url"])
+        return out
 
     # ------------------------------------------------------------ onboarding
     def get_onboarding_run(self, brief_id: str) -> dict | None:
