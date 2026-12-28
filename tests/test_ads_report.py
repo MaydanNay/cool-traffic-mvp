@@ -138,6 +138,7 @@ def test_broken_account_does_not_hide_others(tmp_path):
     _lead(st, "p2", "1", "won", 500000, ad_id="a1")
     r = _run(cfg, st, _meta("KZT", broken=("act_p2",)))
     assert r["totals"]["spend"] == 20 and r["totals"]["revenue"] == 0
+    assert r["projects_count"] == 2
     assert [(e["project_id"], "Токен истёк" in e["error"]) for e in r["errors"]] == [("p2", True)]
 
 

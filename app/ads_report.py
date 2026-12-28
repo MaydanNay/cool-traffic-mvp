@@ -234,6 +234,7 @@ async def build_ads_report(
         "currency": DISPLAY_CURRENCY,
         "period": {"from": since.isoformat(), "to": until.isoformat()},
         "mock": settings.mock_mode,
+        "projects_count": len(projects),  # сколько кабинетов опрошено, включая сбойные
         "totals": with_ratios(total),
         "other": other,
         "rates": list(rates.values()),
