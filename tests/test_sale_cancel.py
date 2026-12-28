@@ -1,7 +1,11 @@
 """Отмена продажи и отправка каждого лида и покупки в Meta ровно один раз."""
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+import time
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -26,9 +30,10 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv(key, value)
 
     sent: list[tuple] = []
-    meta = {"status": 200}
+    meta = {"status": 200, "delay": 0}
 
-    def graph(request: httpx.Request) -> httpx.Response:
+    async def graph(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(meta["delay"])
         if meta["status"] == 200:
             sent.extend((e["event_name"], e["event_id"], e["custom_data"].get("value"))
                         for e in json.loads(request.content)["data"])
@@ -132,5 +137,60 @@ def test_failed_lead_is_retried_once(env):
     post("qualified_lead", "q1")
     meta["status"] = 200
     sync()
+    sync()
+    assert [s[:2] for s in sent] == [("Lead", "capi:p:lead:1:qualified")]
+
+
+def _in_background(fn, *args, **kw):
+    thread = threading.Thread(target=fn, args=args, kwargs=kw)
+    thread.start()
+    time.sleep(0.4)
+    return thread
+
+
+def test_cancel_wins_over_slow_meta(env):
+    post, _, _, meta, st = env
+    meta["delay"] = 1.2
+    sale = _in_background(post, "purchase", "deal:1:stage:won", value=150000)
+    post("sale_cancelled", "c1", stage="lost")
+    sale.join()
+    assert (st.get_capi_lead(1)["stage"], st.get_capi_lead(1)["value"]) == ("lost", 0)
+
+
+def test_cancel_during_background_retry(env):
+    post, sync, _, meta, st = env
+    meta["status"] = 400
+    post("purchase", "deal:1:stage:won", value=150000)
+    meta.update(status=200, delay=1.2)
+    retry = _in_background(sync)
+    post("sale_cancelled", "c1", stage="lost")
+    retry.join()
+    lead = st.get_capi_lead(1)
+    assert (lead["stage"], lead["value"], lead["capi_status"]) == ("lost", 0, "sent")
+
+
+def test_sale_without_amount_replaces_previous_amount(env):
+    post, _, _, _, st = env
+    post("purchase", "deal:1:stage:won", value=150000)
+    post("purchase", "deal:2:stage:won", value=0)
+    assert (st.get_capi_lead(1)["stage"], st.get_capi_lead(1)["value"]) == ("won", 0)
+
+
+def test_events_older_than_meta_limit_are_not_retried(env):
+    post, sync, sent, meta, _ = env
+    meta["status"] = 400
+    old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    post("qualified_lead", "q1", timestamp=old)
+    meta["status"] = 200
+    sync()
+    assert sent == []
+
+
+def test_quiz_in_all_leads_mode_sends_one_lead(env):
+    post, sync, sent, _, _ = env
+    post("lead_captured", "quiz:1", source="web")
+    sync()
+    sync()
+    post("qualified_lead", "deal:1:stage:qualified", source="web")
     sync()
     assert [s[:2] for s in sent] == [("Lead", "capi:p:lead:1:qualified")]

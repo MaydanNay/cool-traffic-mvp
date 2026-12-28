@@ -687,7 +687,7 @@ class Storage:
         self,
         lead_id: int,
         *,
-        stage: str,
+        stage: str | None = None,
         value: float | None = None,
         currency: str | None = None,
         qualified_event_id: str | None = None,
@@ -696,10 +696,13 @@ class Storage:
         capi_error: str | None = None,
         clear_error: bool = False,
     ) -> dict | None:
-        """Обновляет этап воронки и статус отправки CAPI для заявки (не затирая event_id)."""
+        """Обновляет этап воронки и статус отправки CAPI для заявки (не затирая event_id).
+
+        Без stage и value меняет только статус отправки."""
         existing = self.get_capi_lead(lead_id)
         if not existing:
             return None
+        stage = stage or existing["stage"]
         next_value = float(value) if value is not None else float(existing.get("value") or 0.0)
         next_cur = (currency or existing.get("currency") or "KZT").upper()
         next_q_id = existing.get("qualified_event_id") or qualified_event_id

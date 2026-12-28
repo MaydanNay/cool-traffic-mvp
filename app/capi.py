@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -238,6 +238,8 @@ async def sync_capi(
 ) -> dict[str, Any]:
     """Синхронизирует неотправленные события атрибуции/конверсий с Meta CAPI."""
     results, errors, skipped = {}, {}, {}
+    real_send = not settings.mock_mode and not settings.dry_run
+    oldest = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
 
     for project in select_projects(settings, project_id):
         if not project.capi_on:
@@ -263,7 +265,12 @@ async def sync_capi(
 
             # Сообщения из мессенджеров нужны только для атрибуции. Лид в Meta уходит один раз на клиента,
             # когда он стал квалифицированным: иначе каждое сообщение считалось бы новым лидом.
-            if raw.get("event_type") in ("inbound_message", "lead_captured"):
+            # Исключение — заявки с квиза (web) в режиме «отправлять все»: это настройка самого квиза.
+            is_quiz_lead = raw.get("event_type") == "lead_captured" and ev.get("source") == "web"
+            if raw.get("event_type") in ("inbound_message", "lead_captured") and not is_quiz_lead:
+                continue
+            # События старше 7 дней Meta не принимает, повторять их бессмысленно
+            if real_send and (ev.get("created_at") or "") < oldest:
                 continue
 
             is_crm = ev.get("source") == "crm"
@@ -281,6 +288,8 @@ async def sync_capi(
             # неудачные под тем же номером: с другим Meta посчитала бы вторую покупку.
             send_id = ev_id
             lead = find_conversion_lead(storage, ev, raw)
+            if is_quiz_lead:
+                lead = storage.find_capi_lead_by_external(project.project_id, ev.get("external_id") or "")
             if lead:
                 stage = "won" if event_name == "Purchase" else "qualified"
                 if stage == "won" and lead["stage"] != "won":
@@ -340,7 +349,7 @@ async def sync_capi(
                 st = res["status"]
                 if lead and st == "sent":
                     storage.update_capi_lead_stage(
-                        lead["id"], stage=lead["stage"], capi_status="sent", clear_error=True
+                        lead["id"], capi_status="sent", clear_error=True
                     )
                 if st == "sent":
                     sent_list.append(ev_id)
