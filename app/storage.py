@@ -5,7 +5,7 @@ import json
 import sqlite3
 import threading
 from contextlib import closing
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -183,6 +183,27 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
+def _day_start(raw: str, tz: tzinfo, shift_days: int = 0) -> str | None:
+    """Начало дня YYYY-MM-DD в поясе tz как время UTC. None, если дата не разобрана."""
+    try:
+        day = date.fromisoformat(raw.strip()[:10]) + timedelta(days=shift_days)
+        return _iso(datetime.combine(day, time.min, tzinfo=tz))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _add_day_filter(
+    clauses: list[str], params: list[Any], column: str, date_from: str | None, date_to: str | None, tz: tzinfo
+) -> None:
+    """Дни фильтра считаются в поясе сервиса, а в базе время хранится в UTC."""
+    if date_from and (start := _day_start(date_from, tz)):
+        clauses.append(f"datetime({column}) >= datetime(?)")
+        params.append(start)
+    if date_to and (end := _day_start(date_to, tz, 1)):
+        clauses.append(f"datetime({column}) < datetime(?)")
+        params.append(end)
+
+
 class Storage:
     def __init__(self, path: str):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -202,6 +223,8 @@ class Storage:
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30)
         conn.row_factory = sqlite3.Row
+        # Встроенная LOWER в SQLite не понижает кириллицу: поиск по русским именам ничего не находил
+        conn.create_function("LOWER", 1, lambda v: v.lower() if isinstance(v, str) else v, deterministic=True)
         return conn
 
     # closing(): соединение закрывается сразу (with conn только коммитит), conn: — commit/rollback
@@ -499,6 +522,7 @@ class Storage:
         project_ids: list[str] | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
+        tz: tzinfo = timezone.utc,
         status: str | None = None,
         limit: int = 200,
     ) -> list[dict]:
@@ -514,12 +538,7 @@ class Storage:
             placeholders = ",".join("?" for _ in project_ids)
             clauses.append(f"project_id IN ({placeholders})")
             params.extend(project_ids)
-        if date_from:
-            clauses.append("substr(updated_at, 1, 10) >= ?")
-            params.append(date_from)
-        if date_to:
-            clauses.append("substr(updated_at, 1, 10) <= ?")
-            params.append(date_to)
+        _add_day_filter(clauses, params, "updated_at", date_from, date_to, tz)
         if status:
             if status == "ok":
                 clauses.append("status='sent'")
@@ -778,6 +797,7 @@ class Storage:
         project_ids: list[str] | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
+        tz: tzinfo = timezone.utc,
         stage: str | None = None,
         capi_status: str | None = None,
         q: str | None = None,
@@ -793,12 +813,7 @@ class Storage:
             placeholders = ",".join("?" for _ in project_ids)
             clauses.append(f"project_id IN ({placeholders})")
             params.extend(project_ids)
-        if date_from:
-            clauses.append("substr(created_at, 1, 10) >= ?")
-            params.append(date_from)
-        if date_to:
-            clauses.append("substr(created_at, 1, 10) <= ?")
-            params.append(date_to)
+        _add_day_filter(clauses, params, "created_at", date_from, date_to, tz)
         if stage:
             clauses.append("stage=?")
             params.append(stage)
@@ -830,6 +845,7 @@ class Storage:
         project_ids: list[str] | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
+        tz: tzinfo = timezone.utc,
         stage: str | None = None,
         capi_status: str | None = None,
         q: str | None = None,
@@ -839,6 +855,7 @@ class Storage:
             project_ids=project_ids,
             date_from=date_from,
             date_to=date_to,
+            tz=tz,
             stage=stage,
             capi_status=capi_status,
             q=q,
@@ -856,6 +873,7 @@ class Storage:
         project_ids: list[str] | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
+        tz: tzinfo = timezone.utc,
         stage: str | None = None,
         capi_status: str | None = None,
         q: str | None = None,
@@ -868,6 +886,7 @@ class Storage:
             project_ids=project_ids,
             date_from=date_from,
             date_to=date_to,
+            tz=tz,
             stage=stage,
             capi_status=capi_status,
             q=q,

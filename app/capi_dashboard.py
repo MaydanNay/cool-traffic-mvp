@@ -803,6 +803,7 @@ def list_analytics_leads(
         project_ids=proj_ids_filter,
         date_from=date_from,
         date_to=date_to,
+        tz=settings.tz,
         stage=stage,
         capi_status=capi_status,
         q=q,
@@ -812,6 +813,7 @@ def list_analytics_leads(
         project_ids=proj_ids_filter,
         date_from=date_from,
         date_to=date_to,
+        tz=settings.tz,
         stage=stage,
         capi_status=capi_status,
         q=q,
@@ -862,6 +864,7 @@ def build_capi_monitor(
         project_ids=None if project_id else (allowed_ids if workspace_id else None),
         date_from=date_from,
         date_to=date_to,
+        tz=settings.tz,
         status=status,
         limit=limit,
     )

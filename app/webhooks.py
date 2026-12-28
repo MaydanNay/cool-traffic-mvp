@@ -655,6 +655,12 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
         stage=lead_stage,
         value=float(event.value or 0.0) if event.event_type == "purchase" else None,
         currency=(event.currency or DISPLAY_CURRENCY).upper(),
+        # Дата продажи — когда её закрыли, а не когда событие дошло: очередь могла задержаться
+        closed_at=(
+            created_at.astimezone(timezone.utc).isoformat(timespec="seconds")
+            if event.event_type == "purchase"
+            else None
+        ),
         created_at=existing_lead["created_at"] if existing_lead else created_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
     )
 
