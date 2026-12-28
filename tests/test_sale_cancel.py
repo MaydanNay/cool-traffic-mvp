@@ -1,0 +1,102 @@
+"""Отмена продажи и отправка каждой покупки в Meta ровно один раз."""
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+from app.attribution import build_attribution_summary
+
+LEAD = {"source": "whatsapp", "platform_user_id": "7701", "phone": "+77010001122", "ad_id": "a1", "ctwa_clid": "z"}
+
+
+@pytest.fixture()
+def env(tmp_path, monkeypatch):
+    projects = tmp_path / "projects.json"
+    projects.write_text(json.dumps([
+        {"project_id": "p", "name": "P", "meta_ad_account_id": "1", "meta_pixel_id": "9", "features": {"capi": True}}
+    ]))
+    for key, value in {
+        "PROJECTS_FILE": str(projects), "STATE_DB_PATH": str(tmp_path / "s.db"), "META_ACCESS_TOKEN": "x",
+        "SCHEDULER_ENABLED": "false", "API_TOKEN": "k", "MOCK_MODE": "false", "DRY_RUN": "false",
+    }.items():
+        monkeypatch.setenv(key, value)
+
+    sent: list[tuple] = []
+    meta = {"status": 200}
+
+    def graph(request: httpx.Request) -> httpx.Response:
+        if meta["status"] == 200:
+            sent.extend((e["event_name"], e["event_id"], e["custom_data"].get("value"))
+                        for e in json.loads(request.content)["data"])
+        return httpx.Response(meta["status"], json={})
+
+    with TestClient(main.app) as client:
+        rt = main.app.state.runtime
+        rt.http = httpx.AsyncClient(transport=httpx.MockTransport(graph))
+
+        def post(event_type: str, event_id: str, **kw) -> dict:
+            r = client.post("/webhooks/wa-ig/p", headers={"x-api-key": "k"},
+                            json={**LEAD, "event_id": event_id, "event_type": event_type, **kw})
+            assert r.status_code == 200, r.text
+            return r.json()
+
+        def sync():
+            assert client.post("/run/capi-sync", headers={"x-api-key": "k"}).status_code == 200
+
+        yield post, sync, sent, meta, rt.storage
+
+
+def _purchases(sent):
+    return [s for s in sent if s[0] == "Purchase"]
+
+
+def test_purchase_reaches_meta_once(env):
+    post, sync, sent, _, _ = env
+    post("purchase", "deal:1:stage:won", value=150000)
+    post("purchase", "deal:1:stage:won", value=120000)  # сумму исправили
+    sync()
+    sync()
+    assert _purchases(sent) == [("Purchase", "capi:p:lead:1:won", 150000)]
+
+
+def test_failed_purchase_is_retried_with_current_amount(env):
+    post, sync, sent, meta, st = env
+    meta["status"] = 400
+    post("purchase", "deal:1:stage:won", value=150000)
+    post("purchase", "deal:1:stage:won", value=120000)
+    meta["status"] = 200
+    sync()
+    sync()
+    assert _purchases(sent) == [("Purchase", "capi:p:lead:1:won", 120000)]
+    assert st.get_capi_lead(1)["capi_status"] == "sent"
+
+
+def test_cancelled_sale_loses_revenue_and_is_not_sent_later(env):
+    post, sync, sent, meta, st = env
+    meta["status"] = 400
+    post("purchase", "deal:1:stage:won", value=150000)
+    assert build_attribution_summary(st, "p")["totals"]["revenue"] == 150000
+
+    assert post("sale_cancelled", "c1", stage="lost")["status"] == "cancelled"
+    lead = st.get_capi_lead(1)
+    assert (lead["stage"], lead["value"]) == ("lost", 0)
+    assert build_attribution_summary(st, "p")["totals"]["purchases"] == 0
+    meta["status"] = 200
+    sync()
+    assert _purchases(sent) == []
+
+    post("purchase", "deal:1:stage:won", value=90000)  # закрыли снова
+    assert (st.get_capi_lead(1)["stage"], st.get_capi_lead(1)["value"]) == ("won", 90000)
+    assert build_attribution_summary(st, "p")["by_ad"][0]["revenue"] == 90000
+
+
+def test_cancel_changes_nothing_without_a_sale(env):
+    post, _, _, _, st = env
+    assert post("sale_cancelled", "c1", stage="lost")["status"] == "unchanged"
+    post("qualified_lead", "q1")
+    assert post("sale_cancelled", "c2", stage="lost")["status"] == "unchanged"
+    assert st.get_capi_lead(1)["stage"] == "qualified"

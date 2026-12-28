@@ -126,6 +126,16 @@ def match_conversion_to_lead(
     return None
 
 
+def find_conversion_lead(storage: Storage, event: dict, raw: dict[str, Any]) -> dict | None:
+    """Заявка, к которой относится событие qualified_lead / purchase из CRM. Для остальных событий None."""
+    if raw.get("event_type") not in ("qualified_lead", "purchase"):
+        return None
+    lead = storage.find_capi_lead_by_external(event["project_id"], event.get("external_id") or "")
+    if not lead and event.get("phone_hash"):
+        lead = storage.find_capi_lead_by_phone_hash(event["project_id"], event["phone_hash"])
+    return lead
+
+
 def _safe_romi_pct(revenue: float, spend: float) -> float:
     if spend <= 0:
         return 0.0
@@ -160,6 +170,13 @@ def _aggregate_bucket(rows: list[dict], key_fn) -> list[dict[str, Any]]:
     return sorted(result, key=lambda x: (-x["revenue"], -x["leads"], x["key"]))
 
 
+def _raw(event: dict) -> dict[str, Any]:
+    try:
+        return json.loads(event.get("raw_payload_json") or "{}")
+    except ValueError:
+        return {}
+
+
 def build_attribution_summary(storage: Storage, project_id: str | None = None) -> dict[str, Any]:
     """Строит сводку сквозной аналитики и ROMI по источникам, кампаниям и объявлениям."""
     events = storage.list_attribution_events(project_id)
@@ -169,7 +186,25 @@ def build_attribution_summary(storage: Storage, project_id: str | None = None) -
     events_by_id = {e["event_id"]: e for e in events}
     purchases_by_lead: dict[str, tuple[int, float]] = {}
 
+    # Продажи из CRM берём из самих заявок: так отменённые не считаются, а исправленные идут с новой суммой
+    crm_events: set[str] = set()
+    counted_leads: set[int] = set()
+    for e in events:
+        lead = find_conversion_lead(storage, e, _raw(e))
+        if not lead:
+            continue
+        crm_events.add(e["event_id"])
+        if lead["stage"] != "won" or lead["id"] in counted_leads:
+            continue
+        counted_leads.add(lead["id"])
+        source = storage.find_attribution_by_external_id(e["project_id"], lead["external_id"])
+        key_id = (source if source and source.get("ad_id") else e)["event_id"]
+        cnt, rev = purchases_by_lead.get(key_id, (0, 0.0))
+        purchases_by_lead[key_id] = (cnt + 1, rev + float(lead.get("value") or 0.0))
+
     for d in deliveries:
+        if d["event_id"] in crm_events:
+            continue
         if d.get("event_name") != "Purchase" or d.get("status") == "duplicate":
             continue
         ev = events_by_id.get(d["event_id"])
