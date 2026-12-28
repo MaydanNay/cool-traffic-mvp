@@ -559,6 +559,24 @@ async def analytics_capi_monitor(
     )
 
 
+@app.get("/analytics/capi/permissions", dependencies=[Depends(require_token)])
+async def analytics_capi_permissions(
+    rt: Runtime = Depends(get_runtime),
+    project_id: str | None = None,
+    workspace_id: str | None = None,
+) -> dict:
+    """Проверяет scope whatsapp_business_manage_events и наличие dataset/pixel/page ID без утечки токена."""
+    try:
+        projs = select_projects_for_workspace(rt.settings, project_id, workspace_id)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e.args[0]))
+    checks = [
+        await capi.check_capi_permissions(rt.settings, rt.http, p)
+        for p in projs
+    ]
+    return {"projects": checks}
+
+
 @app.post("/onboarding/brief", dependencies=[Depends(require_onboarding_auth)])
 async def onboarding_brief(
     payload: onboarding.OnboardingBrief,

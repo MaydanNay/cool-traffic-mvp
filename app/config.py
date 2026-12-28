@@ -87,6 +87,14 @@ class Settings(BaseModel):
     telegram_forum_group_id: str | None = None
     telegram_admin_chat_id: str | None = None
 
+    # ---- CAPI и конвертация валют в KZT (тенге)
+    capi_whatsapp_qualified_event: Literal["Lead", "LeadSubmitted"] = "Lead"
+    currency_rates_json: str | None = None
+    usd_to_kzt: float | None = Field(default=None, gt=0)
+    rub_to_kzt: float | None = Field(default=None, gt=0)
+    eur_to_kzt: float | None = Field(default=None, gt=0)
+    currency_rates_url: str | None = None
+
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
@@ -94,6 +102,13 @@ class Settings(BaseModel):
 
 def load_settings() -> Settings:
     temperature_raw = _env_str("LLM_TEMPERATURE", "0.2")
+    wa_qual_event_raw = _env_str("CAPI_WHATSAPP_QUALIFIED_EVENT", "Lead")
+    wa_qual_event: Literal["Lead", "LeadSubmitted"] = (
+        "LeadSubmitted" if wa_qual_event_raw == "LeadSubmitted" else "Lead"
+    )
+    usd_raw = _env_str("USD_TO_KZT")
+    rub_raw = _env_str("RUB_TO_KZT")
+    eur_raw = _env_str("EUR_TO_KZT")
     return Settings(
         mock_mode=_env_bool("MOCK_MODE", False),
         dry_run=_env_bool("DRY_RUN", False),
@@ -133,6 +148,12 @@ def load_settings() -> Settings:
         google_share_emails=_env_str("GOOGLE_SHARE_EMAILS"),
         telegram_forum_group_id=_env_str("TELEGRAM_FORUM_GROUP_ID"),
         telegram_admin_chat_id=_env_str("TELEGRAM_ADMIN_CHAT_ID"),
+        capi_whatsapp_qualified_event=wa_qual_event,
+        currency_rates_json=_env_str("CAPI_CURRENCY_RATES_JSON"),
+        usd_to_kzt=float(usd_raw) if usd_raw is not None else None,
+        rub_to_kzt=float(rub_raw) if rub_raw is not None else None,
+        eur_to_kzt=float(eur_raw) if eur_raw is not None else None,
+        currency_rates_url=_env_str("CURRENCY_RATES_URL"),
     )
 
 
@@ -214,8 +235,11 @@ class Project(BaseModel):
 
     # ---- сквозная аналитика и Meta CAPI
     meta_pixel_id: str | None = None
+    meta_dataset_id: str | None = None
     capi_access_token: str | None = None
     capi_test_event_code: str | None = None
+    capi_whatsapp_qualified_event: Literal["Lead", "LeadSubmitted"] | None = None
+    currency_to_kzt_rate: float | None = Field(default=None, gt=0)
     attribution_enabled: bool = False
     capi_enabled: bool = False
 
@@ -233,7 +257,7 @@ class Project(BaseModel):
         v = str(v).strip()
         return v[4:] if v.startswith("act_") else v
 
-    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", "meta_pixel_id", mode="before")
+    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", "meta_pixel_id", "meta_dataset_id", mode="before")
     @classmethod
     def _to_str(cls, v: Any) -> Any:
         return None if v is None else str(v)
@@ -257,6 +281,13 @@ class Project(BaseModel):
 
     def capi_token(self, settings: Settings) -> str | None:
         return self.capi_access_token or self.meta_access_token or settings.meta_access_token
+
+    @property
+    def capi_target_id(self) -> str | None:
+        return self.meta_dataset_id or self.meta_pixel_id
+
+    def whatsapp_qualified_event(self, settings: Settings) -> Literal["Lead", "LeadSubmitted"]:
+        return self.capi_whatsapp_qualified_event or settings.capi_whatsapp_qualified_event
 
     @property
     def attribution_on(self) -> bool:

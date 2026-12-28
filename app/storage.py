@@ -514,7 +514,7 @@ class Storage:
             params.append(date_to)
         if status:
             if status == "ok":
-                clauses.append("status IN ('sent', 'mock')")
+                clauses.append("status='sent'")
             elif status == "error":
                 clauses.append("status='failed'")
             elif status == "test":

@@ -50,16 +50,19 @@ def build_capi_payload(
     fbc: str | None = None,
     fbp: str | None = None,
     ctwa_clid: str | None = None,
+    page_id: str | None = None,
+    lead_id: str | None = None,
     messaging_channel: str | None = None,
     lead_event_source: str | None = None,
     test_event_code: str | None = None,
 ) -> dict[str, Any]:
-    """Собирает и валидирует payload события для Meta Graph API /{pixel_id}/events."""
+    """Собирает и валидирует payload события для Meta Graph API /{dataset_or_pixel_id}/events."""
     if event_name not in ("Lead", "LeadSubmitted", "Purchase"):
         raise ValueError(f"Неподдерживаемый event_name для CAPI: {event_name}")
     if not event_id:
         raise ValueError("event_id обязателен для дедупликации Meta CAPI")
 
+    action_source = ACTION_SOURCE_BY_ORIGIN.get(source, "other")
     user_data: dict[str, Any] = {}
     if phone_hash:
         user_data["ph"] = [phone_hash]
@@ -69,12 +72,17 @@ def build_capi_payload(
         user_data["fbc"] = fbc
     if fbp:
         user_data["fbp"] = fbp
-    if ctwa_clid and ACTION_SOURCE_BY_ORIGIN.get(source, "other") == "business_messaging":
+    if ctwa_clid and action_source == "business_messaging":
         user_data["ctwa_clid"] = ctwa_clid
+    if lead_id and action_source == "system_generated":
+        user_data["lead_id"] = str(lead_id).strip()
     if not user_data:
-        raise ValueError("user_data пуст: нужен хотя бы phone_hash, email_hash, fbc, fbp или ctwa_clid")
+        raise ValueError(
+            "user_data пуст: нужен хотя бы phone_hash, email_hash, fbc, fbp, ctwa_clid или lead_id"
+        )
+    if page_id and action_source == "business_messaging":
+        user_data["page_id"] = str(page_id).strip()
 
-    action_source = ACTION_SOURCE_BY_ORIGIN.get(source, "other")
     custom_data: dict[str, Any] = {
         "currency": (currency or "KZT").upper(),
         "value": round(float(value or 0.0), 2),
@@ -119,16 +127,20 @@ async def send_capi_event(
     fbc: str | None = None,
     fbp: str | None = None,
     ctwa_clid: str | None = None,
+    page_id: str | None = None,
+    lead_id: str | None = None,
     messaging_channel: str | None = None,
     max_attempts: int = 3,
     backoff_base: float = 0.5,
 ) -> dict[str, Any]:
     """Отправляет одно событие в Meta CAPI с идемпотентностью, ретраями и учётом режимов MOCK/DRY_RUN."""
     existing = storage.get_delivery(project.project_id, event_id)
-    if existing and existing.get("status") == "sent":
+    if existing and existing.get("status") in ("sent", "mock", "dry_run"):
         return {"event_id": event_id, "status": "duplicate", "attempts": existing.get("attempts", 0)}
 
     cur = (currency or project.currency or "KZT").upper()
+    action_source = ACTION_SOURCE_BY_ORIGIN.get(source, "other")
+    effective_page_id = (page_id or project.meta_page_id) if action_source == "business_messaging" else None
     payload = build_capi_payload(
         event_id=event_id,
         event_name=event_name,
@@ -141,6 +153,8 @@ async def send_capi_event(
         fbc=fbc,
         fbp=fbp,
         ctwa_clid=ctwa_clid,
+        page_id=effective_page_id,
+        lead_id=lead_id,
         messaging_channel=messaging_channel,
         test_event_code=project.capi_test_event_code,
     )
@@ -169,10 +183,10 @@ async def send_capi_event(
         )
         return {"event_id": event_id, "status": "dry_run", "payload": payload}
 
-    pixel_id = project.meta_pixel_id
+    target_id = project.capi_target_id
     token = project.capi_token(settings)
-    if not pixel_id or not token:
-        err = "Не задан meta_pixel_id или capi_access_token/META_ACCESS_TOKEN"
+    if not target_id or not token:
+        err = "Не задан meta_dataset_id/meta_pixel_id или capi_access_token/META_ACCESS_TOKEN"
         storage.upsert_delivery(
             event_id=event_id,
             project_id=project.project_id,
@@ -185,7 +199,7 @@ async def send_capi_event(
         )
         return {"event_id": event_id, "status": "failed", "error": err}
 
-    url = f"https://graph.facebook.com/{settings.meta_api_version}/{pixel_id}/events"
+    url = f"https://graph.facebook.com/{settings.meta_api_version}/{target_id}/events"
     last_error = ""
     attempts = 0
 
@@ -230,13 +244,100 @@ async def send_capi_event(
     return {"event_id": event_id, "status": "failed", "attempts": attempts, "error": last_error}
 
 
+REQUIRED_WA_CAPI_SCOPE = "whatsapp_business_manage_events"
+
+
+async def check_capi_permissions(
+    settings: Settings,
+    http: httpx.AsyncClient,
+    project: Project,
+) -> dict[str, Any]:
+    """Проверяет наличие права whatsapp_business_manage_events у токена Meta CAPI (без утечки токена)."""
+    base = {
+        "project_id": project.project_id,
+        "required_scope": REQUIRED_WA_CAPI_SCOPE,
+        "dataset_id_set": bool(project.meta_dataset_id),
+        "pixel_id_set": bool(project.meta_pixel_id),
+        "page_id_set": bool(project.meta_page_id),
+    }
+    if settings.mock_mode or settings.dry_run:
+        return {
+            **base,
+            "checked": False,
+            "mode": "mock" if settings.mock_mode else "dry_run",
+            "has_required_scope": None,
+        }
+
+    token = project.capi_token(settings)
+    if not token:
+        return {
+            **base,
+            "checked": False,
+            "has_required_scope": False,
+            "error": "Токен Meta CAPI не задан",
+        }
+
+    url = f"https://graph.facebook.com/{settings.meta_api_version}/me/permissions"
+    try:
+        resp = await http.get(url, params={"access_token": token}, timeout=10)
+        if resp.status_code != 200:
+            return {
+                **base,
+                "checked": False,
+                "has_required_scope": None,
+                "error": f"HTTP {resp.status_code}",
+            }
+        data = resp.json().get("data") or []
+        granted = sorted(
+            str(item.get("permission"))
+            for item in data
+            if isinstance(item, dict) and item.get("status") == "granted" and item.get("permission")
+        )
+        return {
+            **base,
+            "checked": True,
+            "has_required_scope": REQUIRED_WA_CAPI_SCOPE in granted,
+            "granted_scopes_count": len(granted),
+        }
+    except Exception as e:
+        return {
+            **base,
+            "checked": False,
+            "has_required_scope": None,
+            "error": type(e).__name__,
+        }
+
+
+def _resolve_canonical_event_id(
+    ev: dict[str, Any],
+    raw: dict[str, Any],
+    event_name: str,
+    lead_by_ext: dict[str, dict[str, Any]],
+    lead_by_phone: dict[str, dict[str, Any]],
+) -> str:
+    """Возвращает канонический event_id (общий для webhooks.py / dispatch_lead_capi_conversion / sync_capi)."""
+    explicit = str(raw.get("capi_event_id") or "").strip()
+    if explicit:
+        return explicit
+
+    ext_id = str(ev.get("external_id") or "").strip()
+    p_hash = str(ev.get("phone_hash") or "").strip()
+    matched_lead = lead_by_ext.get(ext_id) or (lead_by_phone.get(p_hash) if p_hash else None)
+    if matched_lead:
+        if event_name == "Purchase" and matched_lead.get("purchase_event_id"):
+            return str(matched_lead["purchase_event_id"])
+        if event_name in ("Lead", "LeadSubmitted") and matched_lead.get("qualified_event_id"):
+            return str(matched_lead["qualified_event_id"])
+    return str(ev["event_id"])
+
+
 async def sync_capi(
     settings: Settings,
     storage: Storage,
     http: httpx.AsyncClient,
     project_id: str | None = None,
 ) -> dict[str, Any]:
-    """Синхронизирует неотправленные события атрибуции/конверсий с Meta CAPI."""
+    """Синхронизирует неотправленные события атрибуции/конверсий с Meta CAPI без дублей."""
     results, errors, skipped = {}, {}, {}
 
     for project in select_projects(settings, project_id):
@@ -246,38 +347,62 @@ async def sync_capi(
 
         events = storage.list_attribution_events(project.project_id)
         deliveries = {d["event_id"]: d for d in storage.list_deliveries(project.project_id)}
+        capi_leads = storage.list_capi_leads(project_id=project.project_id, limit=500)
+        lead_by_ext = {
+            str(l["external_id"]): l for l in capi_leads if l.get("external_id")
+        }
+        lead_by_phone = {
+            str(l["phone_hash"]): l for l in capi_leads if l.get("phone_hash")
+        }
         sent_list, dry_list, mock_list, dup_list, failed_list = [], [], [], [], []
 
         for ev in events:
-            ev_id = ev["event_id"]
-            existing = deliveries.get(ev_id)
-            if existing and existing.get("status") == "sent":
-                dup_list.append(ev_id)
-                continue
-
             raw: dict[str, Any] = {}
             try:
                 raw = json.loads(ev.get("raw_payload_json") or "{}")
             except Exception:
                 raw = {}
 
-            is_crm = ev.get("source") == "crm"
             raw_event_type = raw.get("event_type")
+            # Входящие сообщения и отмены продаж не отправляются как конверсии в Meta CAPI
+            if raw_event_type in ("inbound_message", "sale_cancelled"):
+                continue
+
+            is_crm = ev.get("source") == "crm"
             if raw.get("event_name"):
                 event_name = raw["event_name"]
             elif raw_event_type == "purchase" or is_crm:
                 event_name = "Purchase"
             elif raw_event_type == "qualified_lead":
-                event_name = "Lead"
+                if ev.get("source") == "whatsapp":
+                    event_name = project.whatsapp_qualified_event(settings)
+                else:
+                    event_name = "Lead"
             else:
                 event_name = "Lead"
+
+            raw_ev_id = str(ev["event_id"])
+            canonical_ev_id = _resolve_canonical_event_id(
+                ev, raw, event_name, lead_by_ext, lead_by_phone
+            )
+
+            existing_canonical = deliveries.get(canonical_ev_id)
+            existing_raw = deliveries.get(raw_ev_id)
+            if (existing_canonical and existing_canonical.get("status") in ("sent", "mock", "dry_run")) or (
+                existing_raw and existing_raw.get("status") in ("sent", "mock", "dry_run")
+            ):
+                dup_list.append(canonical_ev_id)
+                continue
+
             value = float(raw.get("value") or 0.0)
             currency = raw.get("currency") or project.currency
 
-            # Для CRM-оплаты обогащаем fbc/fbp/email_hash/ctwa_clid из сматченного лида
+            # Для CRM-оплаты обогащаем fbc/fbp/email_hash/ctwa_clid/page_id из сматченного лида
             fbc, fbp = ev.get("fbc"), ev.get("fbp")
             phone_hash, email_hash = ev.get("phone_hash"), ev.get("email_hash")
             ctwa_clid = raw.get("ctwa_clid")
+            page_id = raw.get("page_id")
+            meta_lead_id = raw.get("meta_lead_id")
             messaging_channel = raw.get("messaging_channel")
             if is_crm:
                 matched = match_conversion_to_lead(
@@ -296,7 +421,15 @@ async def sync_capi(
                     except Exception:
                         matched_raw = {}
                     ctwa_clid = ctwa_clid or matched_raw.get("ctwa_clid")
+                    page_id = page_id or matched_raw.get("page_id")
+                    meta_lead_id = meta_lead_id or matched_raw.get("meta_lead_id")
                     messaging_channel = messaging_channel or matched_raw.get("messaging_channel")
+
+            effective_source = str(ev.get("source") or "web")
+            if effective_source == "meta_leadgen" and not meta_lead_id:
+                ext_val = str(ev.get("external_id") or "")
+                if ext_val.startswith("meta:"):
+                    meta_lead_id = ext_val.split(":", 1)[1].strip() or None
 
             try:
                 res = await send_capi_event(
@@ -304,32 +437,36 @@ async def sync_capi(
                     storage,
                     http,
                     project,
-                    event_id=ev_id,
+                    event_id=canonical_ev_id,
                     event_name=event_name,
                     value=value,
                     currency=currency,
-                    source=ev.get("source") or "web",
+                    source=effective_source,
                     event_time_iso=ev.get("created_at"),
                     phone_hash=phone_hash,
                     email_hash=email_hash,
                     fbc=fbc,
                     fbp=fbp,
                     ctwa_clid=ctwa_clid,
+                    page_id=page_id or project.meta_page_id,
+                    lead_id=meta_lead_id,
                     messaging_channel=messaging_channel,
                 )
                 st = res["status"]
+                if st in ("sent", "mock", "dry_run"):
+                    deliveries[canonical_ev_id] = {"event_id": canonical_ev_id, "status": st}
                 if st == "sent":
-                    sent_list.append(ev_id)
+                    sent_list.append(canonical_ev_id)
                 elif st == "dry_run":
-                    dry_list.append(ev_id)
+                    dry_list.append(canonical_ev_id)
                 elif st == "mock":
-                    mock_list.append(ev_id)
+                    mock_list.append(canonical_ev_id)
                 elif st == "duplicate":
-                    dup_list.append(ev_id)
+                    dup_list.append(canonical_ev_id)
                 else:
-                    failed_list.append({"event_id": ev_id, "error": res.get("error")})
+                    failed_list.append({"event_id": canonical_ev_id, "error": res.get("error")})
             except Exception as e:
-                errors[f"{project.project_id}:{ev_id}"] = f"{type(e).__name__}: {e}"
+                errors[f"{project.project_id}:{canonical_ev_id}"] = f"{type(e).__name__}: {e}"
 
         results[project.project_id] = {
             "sent": sent_list,

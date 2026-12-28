@@ -487,7 +487,7 @@ class WaIgEventIn(BaseModel):
     event_id: str
     project_id: str | None = None
     source: Literal["whatsapp", "instagram", "web", "meta_leadgen", "crm"] = "whatsapp"
-    event_type: Literal["inbound_message", "lead_captured", "qualified_lead", "purchase"] = "inbound_message"
+    event_type: Literal["inbound_message", "lead_captured", "qualified_lead", "purchase", "sale_cancelled"] = "inbound_message"
     platform_user_id: str
     name: str | None = None
     phone: str | None = None
@@ -498,6 +498,8 @@ class WaIgEventIn(BaseModel):
     campaign_id: str | None = None
     campaign_name: str | None = None
     ctwa_clid: str | None = None
+    page_id: str | None = None
+    meta_lead_id: str | None = None
     source_id: str | None = None
     stage: str | None = None
     value: float | None = None
@@ -524,52 +526,62 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
 
     external_id = f"{event.source}:{event.platform_user_id}"
     created_at = _parse_meta_time(event.timestamp) if event.timestamp else datetime.now(timezone.utc)
-    raw_event_name = (
-        "Purchase"
-        if event.event_type == "purchase"
-        else ("Lead" if event.event_type == "qualified_lead" else None)
-    )
-    raw_payload: dict[str, Any] = {
-        "event_type": event.event_type,
-        "platform_user_id": event.platform_user_id,
-        "phone": event.phone,
-        "ctwa_clid": event.ctwa_clid,
-        "source_id": event.source_id,
-        "stage": event.stage,
-        "value": float(event.value or 0.0),
-        "currency": (event.currency or DISPLAY_CURRENCY).upper(),
-        "messaging_channel": event.source if event.source in ("whatsapp", "instagram") else None,
-        "raw_referral": event.raw_referral or {},
-    }
-    if raw_event_name:
-        raw_payload["event_name"] = raw_event_name
-
-    inserted = ingest_attribution_event(
-        rt.storage,
-        AttributionInput(
-            event_id=event.event_id,
-            project_id=project.project_id,
-            source=event.source,
-            external_id=external_id,
-            ad_id=event.ad_id,
-            campaign_id=event.campaign_id,
-            phone=event.phone,
-            value=float(event.value or 0.0),
-            currency=(event.currency or DISPLAY_CURRENCY).upper(),
-            event_name=raw_event_name or "Lead",
-            created_at=created_at,
-            raw_payload=raw_payload,
-        ),
-    )
-
     p_hash = event.phone_hash or (hash_phone(event.phone) if event.phone else None)
-    phone_updated = 0
-    if p_hash:
-        phone_updated = rt.storage.update_attribution_phone_hash(
-            project.project_id, external_id, p_hash
-        )
 
-    # Синхронизируем заявку в единую базу capi_leads
+    # Отмена продажи (возврат сделки из won): фиксируем без HTTP 422 и не шлём повторно в Meta CAPI
+    if event.event_type == "sale_cancelled":
+        existing_lead = rt.storage.find_capi_lead_by_external(project.project_id, external_id)
+        if not existing_lead and p_hash:
+            existing_lead = rt.storage.find_capi_lead_by_phone_hash(project.project_id, p_hash)
+
+        cancel_stage = (
+            event.stage
+            if event.stage in ("new", "in_progress", "qualified", "lost")
+            else "lost"
+        )
+        raw_cancel = {
+            "event_type": "sale_cancelled",
+            "platform_user_id": event.platform_user_id,
+            "stage": cancel_stage,
+            "value": 0.0,
+            "currency": DISPLAY_CURRENCY,
+            "capi_lead_id": existing_lead["id"] if existing_lead else None,
+        }
+        inserted = ingest_attribution_event(
+            rt.storage,
+            AttributionInput(
+                event_id=event.event_id,
+                project_id=project.project_id,
+                source=event.source,
+                external_id=external_id,
+                ad_id=event.ad_id,
+                campaign_id=event.campaign_id,
+                phone=event.phone,
+                value=0.0,
+                currency=DISPLAY_CURRENCY,
+                event_name="Lead",
+                created_at=created_at,
+                raw_payload=raw_cancel,
+            ),
+        )
+        if existing_lead:
+            rt.storage.update_capi_lead_stage(
+                existing_lead["id"],
+                stage=cancel_stage,
+                value=0.0,
+                currency=DISPLAY_CURRENCY,
+            )
+        return {
+            "status": "ok" if inserted else "duplicate",
+            "event_id": event.event_id,
+            "project_id": project.project_id,
+            "lead_id": existing_lead["id"] if existing_lead else None,
+            "cancelled": True,
+            "capi": None,
+        }
+
+    # Синхронизируем заявку в единую базу capi_leads ДО записи в attribution_events,
+    # чтобы сохранить канонический capi_event_id для дедупликации с фоновым sync_capi.
     stage_map = {
         "inbound_message": "new",
         "lead_captured": "new",
@@ -602,9 +614,68 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
         created_at=existing_lead["created_at"] if existing_lead else created_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
     )
 
-    capi_result: dict[str, Any] | None = None
+    canonical_event_id: str | None = None
+    target_stage: Literal["qualified", "won"] | None = None
     if event.event_type in ("qualified_lead", "purchase"):
         target_stage = "won" if event.event_type == "purchase" else "qualified"
+        canonical_event_id = f"capi:{project.project_id}:lead:{lead_row['id']}:{target_stage}"
+
+    effective_qual_name = (
+        project.whatsapp_qualified_event(rt.settings)
+        if event.source == "whatsapp"
+        else "Lead"
+    )
+    raw_event_name = (
+        "Purchase"
+        if event.event_type == "purchase"
+        else (effective_qual_name if event.event_type == "qualified_lead" else None)
+    )
+    raw_payload: dict[str, Any] = {
+        "event_type": event.event_type,
+        "platform_user_id": event.platform_user_id,
+        "phone": event.phone,
+        "ctwa_clid": event.ctwa_clid,
+        "page_id": event.page_id,
+        "meta_lead_id": event.meta_lead_id,
+        "source_id": event.source_id,
+        "stage": event.stage,
+        "value": float(event.value or 0.0),
+        "currency": (event.currency or DISPLAY_CURRENCY).upper(),
+        "messaging_channel": event.source if event.source in ("whatsapp", "instagram") else None,
+        "raw_referral": event.raw_referral or {},
+        "capi_lead_id": lead_row["id"],
+    }
+    if canonical_event_id:
+        raw_payload["capi_event_id"] = canonical_event_id
+    if raw_event_name:
+        raw_payload["event_name"] = raw_event_name
+
+    inserted = ingest_attribution_event(
+        rt.storage,
+        AttributionInput(
+            event_id=event.event_id,
+            project_id=project.project_id,
+            source=event.source,
+            external_id=lead_ext_id,
+            ad_id=event.ad_id,
+            campaign_id=event.campaign_id,
+            phone=event.phone,
+            value=float(event.value or 0.0),
+            currency=(event.currency or DISPLAY_CURRENCY).upper(),
+            event_name=raw_event_name or "Lead",
+            created_at=created_at,
+            raw_payload=raw_payload,
+        ),
+    )
+
+    phone_updated = 0
+    if p_hash:
+        phone_updated = rt.storage.update_attribution_phone_hash(
+            project.project_id, lead_ext_id, p_hash
+        )
+
+    capi_result: dict[str, Any] | None = None
+    if target_stage is not None:
         capi_result = await dispatch_lead_capi_conversion(
             rt.settings,
             rt.storage,
@@ -614,6 +685,8 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
             target_stage,
             event_time=created_at,
             preserve_higher_stage=True,
+            page_id=event.page_id,
+            meta_lead_id=event.meta_lead_id,
         )
 
     return {

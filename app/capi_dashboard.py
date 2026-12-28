@@ -18,6 +18,7 @@ from app.attribution import hash_phone
 from app.capi import send_capi_event
 from app.collectors.meta import get_meta_client
 from app.config import Project, Settings, select_projects_for_workspace
+from app.currency import detect_project_spend_currency, resolve_rate_to_kzt
 from app.storage import Storage
 
 log = logging.getLogger(__name__)
@@ -125,6 +126,8 @@ async def dispatch_lead_capi_conversion(
     *,
     event_time: datetime | None = None,
     preserve_higher_stage: bool = False,
+    page_id: str | None = None,
+    meta_lead_id: str | None = None,
 ) -> dict[str, Any]:
     """Идемпотентно отправляет событие qualified_lead или purchase в Meta CAPI.
 
@@ -136,9 +139,24 @@ async def dispatch_lead_capi_conversion(
     """
     lead_id = int(lead["id"])
     event_id = f"capi:{project.project_id}:lead:{lead_id}:{target_stage}"
-    event_name = "Purchase" if target_stage == "won" else "Lead"
     value = float(lead.get("value") or 0.0) if target_stage == "won" else 0.0
     cur = DISPLAY_CURRENCY
+
+    source = str(lead.get("source") or "whatsapp")
+    if source not in ("web", "meta_leadgen", "crm", "whatsapp", "instagram"):
+        source = "whatsapp"
+    ctwa_clid = lead.get("ctwa_clid")
+    if source == "crm" and ctwa_clid:
+        effective_source = "whatsapp"
+    else:
+        effective_source = source
+
+    if target_stage == "won":
+        event_name = "Purchase"
+    elif effective_source == "whatsapp":
+        event_name = project.whatsapp_qualified_event(settings)
+    else:
+        event_name = "Lead"
 
     stage_rank = {"lost": 0, "new": 1, "in_progress": 2, "qualified": 3, "won": 4}
     current_stage = str(lead.get("stage") or "new")
@@ -180,9 +198,14 @@ async def dispatch_lead_capi_conversion(
 
     # Для CAPI нужен хотя бы один идентификатор пользователя
     phone_hash = lead.get("phone_hash") or hash_phone(lead.get("phone"))
-    ctwa_clid = lead.get("ctwa_clid")
-    if not phone_hash and not ctwa_clid:
-        err = "Недостаточно данных для Meta CAPI (нужен телефон или ctwa_clid)"
+    effective_meta_lead_id = meta_lead_id
+    if not effective_meta_lead_id:
+        ext_val = str(lead.get("external_id") or "")
+        if ext_val.startswith("meta:"):
+            effective_meta_lead_id = ext_val.split(":", 1)[1].strip() or None
+
+    if not phone_hash and not ctwa_clid and not effective_meta_lead_id:
+        err = "Недостаточно данных для Meta CAPI (нужен телефон, ctwa_clid или lead_id)"
         storage.upsert_delivery(
             event_id=event_id,
             project_id=project.project_id,
@@ -205,14 +228,6 @@ async def dispatch_lead_capi_conversion(
         )
         return {"status": "failed", "event_id": event_id, "error": err}
 
-    source = str(lead.get("source") or "whatsapp")
-    if source not in ("web", "meta_leadgen", "crm", "whatsapp", "instagram"):
-        source = "whatsapp"
-    if source == "crm" and ctwa_clid:
-        effective_source = "whatsapp"
-    else:
-        effective_source = source
-
     res = await send_capi_event(
         settings,
         storage,
@@ -226,6 +241,8 @@ async def dispatch_lead_capi_conversion(
         event_time_iso=now_dt.isoformat(timespec="seconds"),
         phone_hash=phone_hash,
         ctwa_clid=ctwa_clid if effective_source in ("whatsapp", "instagram") else None,
+        page_id=(page_id or project.meta_page_id) if effective_source in ("whatsapp", "instagram") else None,
+        lead_id=effective_meta_lead_id if effective_source in ("crm", "meta_leadgen") else None,
         messaging_channel=effective_source if effective_source in ("whatsapp", "instagram") else None,
     )
     st = str(res.get("status") or "failed")
@@ -365,16 +382,25 @@ async def build_dashboard_overview(
         p_imp = 0
         p_clk = 0
         p_meta_leads = 0
+        source_currency = (project.currency or DISPLAY_CURRENCY).upper()
+        fx_rate: float | None = None
+        currency_converted = True
 
         try:
             meta = get_meta_client(project, settings, http)
+            source_currency = await detect_project_spend_currency(project, meta, settings)
+            fx = await resolve_rate_to_kzt(source_currency, project, settings, http)
+            fx_rate = fx.rate
+            currency_converted = fx.converted
+            if not fx.converted:
+                errors.append({"project_id": project.project_id, "error": fx.error or "Не задан курс валюты"})
+
             d_rows = await meta.daily_range(
                 project.meta_ad_account_id or "", since, until, project.lead_action_types
             )
             for day, row in d_rows.items():
                 ds = day.isoformat()
-                # В MOCK_MODE коэффициенты mock_meta_daily рассчитаны в RUB — для витрины отображаем как KZT
-                day_spend = float(row.spend or 0.0)
+                day_spend = round(float(row.spend or 0.0) * fx.rate, 2) if (fx.converted and fx.rate) else 0.0
                 p_spend += day_spend
                 p_imp += int(row.impressions or 0)
                 p_clk += int(row.clicks or 0)
@@ -393,11 +419,12 @@ async def build_dashboard_overview(
             )
             for rr in reg_rows:
                 rname = str(rr.get("region") or "Не указан")
+                reg_spend = round(float(rr.get("spend") or 0.0) * fx.rate, 2) if (fx.converted and fx.rate) else 0.0
                 rb = region_map.setdefault(
                     rname,
                     {"region": rname, "spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0, "purchases": 0, "revenue": 0.0},
                 )
-                rb["spend"] += float(rr.get("spend") or 0.0)
+                rb["spend"] += reg_spend
                 rb["impressions"] += int(rr.get("impressions") or 0)
                 rb["clicks"] += int(rr.get("clicks") or 0)
                 rb["leads"] += int(rr.get("leads") or 0)
@@ -435,6 +462,9 @@ async def build_dashboard_overview(
             "meta_ad_account_id": project.meta_ad_account_id or "—",
             "crm_type": project.crm_type,
             "spend": round(p_spend, 2),
+            "source_currency": source_currency,
+            "fx_rate_to_kzt": fx_rate,
+            "currency_converted": currency_converted,
             "impressions": p_imp,
             "clicks": p_clk,
             "leads": p_leads_effective,
@@ -536,16 +566,22 @@ async def build_creatives_analytics(
 
         try:
             meta = get_meta_client(project, settings, http)
+            source_currency = await detect_project_spend_currency(project, meta, settings)
+            fx = await resolve_rate_to_kzt(source_currency, project, settings, http)
+            if not fx.converted:
+                errors.append({"project_id": project.project_id, "error": fx.error or "Не задан курс валюты"})
+
             d_rows = await meta.daily_range(
                 project.meta_ad_account_id or "", since, until, project.lead_action_types
             )
             for day, row in d_rows.items():
                 ds = day.isoformat()
+                day_spend = round(float(row.spend or 0.0) * fx.rate, 2) if (fx.converted and fx.rate) else 0.0
                 b = daily_map.setdefault(
                     ds,
                     {"date": ds, "spend": 0.0, "leads": 0, "purchases": 0, "revenue": 0.0},
                 )
-                b["spend"] += float(row.spend or 0.0)
+                b["spend"] += day_spend
                 b["leads"] += int(row.leads or 0)
 
             for l in proj_leads:
@@ -564,7 +600,7 @@ async def build_creatives_analytics(
             for ad in ad_rows:
                 ad_id = str(ad.get("ad_id") or "")
                 ad_leads = leads_by_ad.get(ad_id, [])
-                spend = round(float(ad.get("spend") or 0.0), 2)
+                spend = round(float(ad.get("spend") or 0.0) * fx.rate, 2) if (fx.converted and fx.rate) else 0.0
                 leads_cnt = int(ad.get("leads") or 0) or len(ad_leads)
                 qualified_cnt = sum(1 for l in ad_leads if l.get("stage") in ("qualified", "won"))
                 purchases_cnt = sum(1 for l in ad_leads if l.get("stage") == "won")
@@ -584,6 +620,9 @@ async def build_creatives_analytics(
                     "copy_text": ad.get("copy_text") or "",
                     "preview_url": ad.get("preview_url") or "",
                     "spend": spend,
+                    "source_currency": source_currency,
+                    "fx_rate_to_kzt": fx.rate,
+                    "currency_converted": fx.converted,
                     "impressions": int(ad.get("impressions") or 0),
                     "clicks": int(ad.get("clicks") or 0),
                     "leads": leads_cnt,
@@ -695,7 +734,7 @@ def build_capi_monitor(
 
     qualified_sent = 0
     purchases_sent = 0
-    success_count = 0
+    sent_count = 0
     error_count = 0
     mock_count = 0
     dry_run_count = 0
@@ -710,10 +749,9 @@ def build_capi_monitor(
             purchases_sent += 1
 
         if st == "sent":
-            success_count += 1
+            sent_count += 1
         elif st == "mock":
             mock_count += 1
-            success_count += 1
         elif st == "dry_run":
             dry_run_count += 1
         elif st == "failed":
@@ -728,7 +766,8 @@ def build_capi_monitor(
             "total": len(rows),
             "qualified_sent": qualified_sent,
             "purchases_sent": purchases_sent,
-            "success_count": success_count,
+            "sent_count": sent_count,
+            "success_count": sent_count,
             "error_count": error_count,
             "mock_count": mock_count,
             "dry_run_count": dry_run_count,
