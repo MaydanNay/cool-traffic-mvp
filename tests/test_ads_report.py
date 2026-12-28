@@ -175,6 +175,19 @@ def test_sale_currency_survives_next_message_and_is_reported(tmp_path):
     assert r["unplaced_leads"] == 1
 
 
+def test_old_rub_label_fixed_once(tmp_path):
+    path = str(tmp_path / "old.db")
+    st = Storage(path)
+    st.upsert_capi_lead(project_id="p1", external_id="old", stage="won", value=900, currency="RUB")
+    st._exec("PRAGMA user_version = 0")  # база до обновления
+    st = Storage(path)
+    old = st.find_capi_lead_by_external("p1", "old")
+    assert (old["currency"], old["value"]) == ("KZT", 900)
+
+    st.upsert_capi_lead(project_id="p1", external_id="new", stage="won", value=5, currency="RUB")
+    assert Storage(path).find_capi_lead_by_external("p1", "new")["currency"] == "RUB"  # настоящие рубли не трогаем
+
+
 def test_truncated_meta_answer_is_an_error(tmp_path):
     cfg, st = _env(tmp_path, "p1")
 

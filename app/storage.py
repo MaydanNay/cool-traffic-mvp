@@ -190,6 +190,10 @@ class Storage:
         with closing(self._conn()) as conn, conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            # Один раз: CRM присылала суммы в тенге с подписью RUB. Меняем подпись, суммы те же.
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+                conn.execute("UPDATE capi_leads SET currency='KZT' WHERE currency='RUB'")
+                conn.execute("PRAGMA user_version = 1")
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30)
