@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -23,6 +23,36 @@ ACTION_SOURCE_BY_ORIGIN = {
     "whatsapp": "business_messaging",
     "instagram": "business_messaging",
 }
+
+
+def is_already_delivered(status: str | None, settings: Settings) -> bool:
+    """Считает событие уже доставленным только для текущего режима работы.
+
+    Тестовые записи mock/dry_run НЕ блокируют реальную отправку после перехода в боевой режим.
+    """
+    if status == "sent":
+        return True
+    if settings.mock_mode and status == "mock":
+        return True
+    if settings.dry_run and status == "dry_run":
+        return True
+    return False
+
+
+def _is_within_seven_days(lead_created_at: str | None, event_created_at: str | None) -> bool:
+    """Проверяет 7-дневное окно атрибуции между созданием лида и событием конверсии."""
+    if not lead_created_at or not event_created_at:
+        return True
+    try:
+        lead_dt = datetime.fromisoformat(str(lead_created_at).replace("Z", "+00:00"))
+        ev_dt = datetime.fromisoformat(str(event_created_at).replace("Z", "+00:00"))
+        if lead_dt.tzinfo is None:
+            lead_dt = lead_dt.replace(tzinfo=timezone.utc)
+        if ev_dt.tzinfo is None:
+            ev_dt = ev_dt.replace(tzinfo=timezone.utc)
+        return (ev_dt.astimezone(timezone.utc) - lead_dt.astimezone(timezone.utc)) <= timedelta(days=7)
+    except Exception:
+        return True
 
 
 def _parse_event_time(iso_str: str | None) -> int:
@@ -135,7 +165,7 @@ async def send_capi_event(
 ) -> dict[str, Any]:
     """Отправляет одно событие в Meta CAPI с идемпотентностью, ретраями и учётом режимов MOCK/DRY_RUN."""
     existing = storage.get_delivery(project.project_id, event_id)
-    if existing and existing.get("status") in ("sent", "mock", "dry_run"):
+    if existing and is_already_delivered(existing.get("status"), settings):
         return {"event_id": event_id, "status": "duplicate", "attempts": existing.get("attempts", 0)}
 
     cur = (currency or project.currency or "KZT").upper()
@@ -368,18 +398,57 @@ async def sync_capi(
             if raw_event_type in ("inbound_message", "sale_cancelled"):
                 continue
 
+            # Ищем связанный лид: сначала по прямому capi_lead_id (без ограничения limit=500)
+            matched_lead: dict[str, Any] | None = None
+            raw_capi_lead_id = raw.get("capi_lead_id")
+            if raw_capi_lead_id is not None:
+                try:
+                    matched_lead = storage.get_capi_lead(int(raw_capi_lead_id))
+                except (TypeError, ValueError):
+                    matched_lead = None
+            if matched_lead is None:
+                ext_id = str(ev.get("external_id") or "").strip()
+                p_hash_ev = str(ev.get("phone_hash") or "").strip()
+                matched_lead = lead_by_ext.get(ext_id) or (
+                    lead_by_phone.get(p_hash_ev) if p_hash_ev else None
+                )
+
             is_crm = ev.get("source") == "crm"
+            ctwa_clid = raw.get("ctwa_clid") or (matched_lead.get("ctwa_clid") if matched_lead else None)
+            effective_source = str(ev.get("source") or "web")
+            if effective_source == "crm" and ctwa_clid:
+                effective_source = "whatsapp"
+
             if raw.get("event_name"):
                 event_name = raw["event_name"]
-            elif raw_event_type == "purchase" or is_crm:
+                if (
+                    raw_event_type == "qualified_lead"
+                    and effective_source == "whatsapp"
+                    and event_name == "Lead"
+                ):
+                    event_name = project.whatsapp_qualified_event(settings)
+            elif raw_event_type == "purchase":
                 event_name = "Purchase"
             elif raw_event_type == "qualified_lead":
-                if ev.get("source") == "whatsapp":
+                if effective_source == "whatsapp":
                     event_name = project.whatsapp_qualified_event(settings)
                 else:
                     event_name = "Lead"
+            elif is_crm:
+                event_name = "Purchase"
             else:
                 event_name = "Lead"
+
+            # Защитные проверки по состоянию лида: не обходим окно 7 дней и не шлём отменённые продажи
+            if matched_lead is not None:
+                if matched_lead.get("capi_status") == "out_of_window":
+                    continue
+                if event_name == "Purchase" and matched_lead.get("stage") != "won":
+                    continue
+                if event_name in ("Lead", "LeadSubmitted") and matched_lead.get("stage") not in ("qualified", "won"):
+                    continue
+                if not _is_within_seven_days(matched_lead.get("created_at"), ev.get("created_at")):
+                    continue
 
             raw_ev_id = str(ev["event_id"])
             canonical_ev_id = _resolve_canonical_event_id(
@@ -388,8 +457,8 @@ async def sync_capi(
 
             existing_canonical = deliveries.get(canonical_ev_id)
             existing_raw = deliveries.get(raw_ev_id)
-            if (existing_canonical and existing_canonical.get("status") in ("sent", "mock", "dry_run")) or (
-                existing_raw and existing_raw.get("status") in ("sent", "mock", "dry_run")
+            if (existing_canonical and is_already_delivered(existing_canonical.get("status"), settings)) or (
+                existing_raw and is_already_delivered(existing_raw.get("status"), settings)
             ):
                 dup_list.append(canonical_ev_id)
                 continue
@@ -400,7 +469,6 @@ async def sync_capi(
             # Для CRM-оплаты обогащаем fbc/fbp/email_hash/ctwa_clid/page_id из сматченного лида
             fbc, fbp = ev.get("fbc"), ev.get("fbp")
             phone_hash, email_hash = ev.get("phone_hash"), ev.get("email_hash")
-            ctwa_clid = raw.get("ctwa_clid")
             page_id = raw.get("page_id")
             meta_lead_id = raw.get("meta_lead_id")
             messaging_channel = raw.get("messaging_channel")
@@ -425,7 +493,9 @@ async def sync_capi(
                     meta_lead_id = meta_lead_id or matched_raw.get("meta_lead_id")
                     messaging_channel = messaging_channel or matched_raw.get("messaging_channel")
 
-            effective_source = str(ev.get("source") or "web")
+            if effective_source == "whatsapp" or (ev.get("source") == "crm" and ctwa_clid):
+                effective_source = "whatsapp"
+                messaging_channel = messaging_channel or "whatsapp"
             if effective_source == "meta_leadgen" and not meta_lead_id:
                 ext_val = str(ev.get("external_id") or "")
                 if ext_val.startswith("meta:"):
@@ -453,7 +523,7 @@ async def sync_capi(
                     messaging_channel=messaging_channel,
                 )
                 st = res["status"]
-                if st in ("sent", "mock", "dry_run"):
+                if is_already_delivered(st, settings):
                     deliveries[canonical_ev_id] = {"event_id": canonical_ev_id, "status": st}
                 if st == "sent":
                     sent_list.append(canonical_ev_id)

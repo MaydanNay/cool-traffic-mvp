@@ -15,7 +15,7 @@ from typing import Any, Literal
 import httpx
 
 from app.attribution import hash_phone
-from app.capi import send_capi_event
+from app.capi import is_already_delivered, send_capi_event
 from app.collectors.meta import get_meta_client
 from app.config import Project, Settings, select_projects_for_workspace
 from app.currency import detect_project_spend_currency, resolve_rate_to_kzt
@@ -183,7 +183,7 @@ async def dispatch_lead_capi_conversion(
         return {"status": "out_of_window", "event_id": event_id, "error": err}
 
     existing = storage.get_delivery(project.project_id, event_id)
-    if existing and existing.get("status") in ("sent", "mock", "dry_run"):
+    if existing and is_already_delivered(existing.get("status"), settings):
         storage.update_capi_lead_stage(
             lead_id,
             stage=next_stage,
@@ -515,6 +515,7 @@ async def build_dashboard_overview(
         "currency": DISPLAY_CURRENCY,
         "currency_symbol": "₸",
         "attribution_window_days": ATTRIBUTION_WINDOW_DAYS,
+        "has_unconverted_currency": any(not a["currency_converted"] for a in by_account),
         "period": {"from": since.isoformat(), "to": until.isoformat()},
         "totals": {
             "spend": total_spend,

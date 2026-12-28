@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -55,7 +56,7 @@ def _parse_positive_float(raw: Any) -> float | None:
         val = float(raw)
     except (TypeError, ValueError):
         return None
-    return val if val > 0 else None
+    return val if math.isfinite(val) and val > 0 else None
 
 
 def _lookup_env_rate(cur: str, settings: Settings) -> float | None:

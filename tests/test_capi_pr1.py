@@ -393,3 +393,187 @@ def test_currency_conversion_usd_rub_and_missing_rate_fail_closed(tmp_path, monk
     assert dash_miss["totals"]["spend"] == 0.0
     assert dash_miss["by_account"][0]["currency_converted"] is False
     assert cr_miss["items"][0]["currency_converted"] is False
+    assert dash_miss["has_unconverted_currency"] is True
+
+
+def test_dry_run_and_mock_do_not_block_live_send_and_sent_blocks_dup(tmp_path):
+    st = Storage(str(tmp_path / "state.db"))
+    project = Project(
+        project_id="p_mode",
+        name="Mode Transition",
+        meta_pixel_id="123",
+        capi_access_token="tok",
+        capi_enabled=True,
+    )
+    calls: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"events_received": 1})
+
+    async def _run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            # Сначала dry_run
+            r_dry = await capi.send_capi_event(
+                Settings(mock_mode=False, dry_run=True),
+                st, http, project,
+                event_id="ev:mode:1", event_name="Lead", phone_hash=hash_phone("+77010001122"),
+            )
+            # Затем mock
+            r_mock_dup = await capi.send_capi_event(
+                Settings(mock_mode=True, dry_run=False),
+                st, http, project,
+                event_id="ev:mode:1", event_name="Lead", phone_hash=hash_phone("+77010001122"),
+            )
+            # Переход в боевой режим: dry_run/mock НЕ должны блокировать реальную отправку
+            r_live = await capi.send_capi_event(
+                Settings(mock_mode=False, dry_run=False),
+                st, http, project,
+                event_id="ev:mode:1", event_name="Lead", phone_hash=hash_phone("+77010001122"),
+            )
+            # Повторная боевая отправка должна вернуться как duplicate
+            r_live_dup = await capi.send_capi_event(
+                Settings(mock_mode=False, dry_run=False),
+                st, http, project,
+                event_id="ev:mode:1", event_name="Lead", phone_hash=hash_phone("+77010001122"),
+            )
+            return r_dry, r_mock_dup, r_live, r_live_dup
+
+    r_dry, r_mock, r_live, r_live_dup = asyncio.run(_run())
+    assert r_dry["status"] == "dry_run"
+    assert r_mock["status"] == "mock"
+    assert r_live["status"] == "sent"
+    assert r_live_dup["status"] == "duplicate"
+    assert len(calls) == 1
+
+
+def test_sync_capi_skips_out_of_window_cancelled_and_uses_whatsapp_for_crm_ctwa(tmp_path, monkeypatch):
+    projects_file = _write_yaml_project(
+        tmp_path,
+        {"capi_whatsapp_qualified_event": "LeadSubmitted", "currency": "KZT"},
+    )
+    monkeypatch.setenv("MOCK_MODE", "false")
+    monkeypatch.setenv("DRY_RUN", "false")
+    monkeypatch.setenv("PROJECTS_FILE", projects_file)
+    monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "state.db"))
+    monkeypatch.setenv("SCHEDULER_ENABLED", "false")
+    monkeypatch.setenv("API_TOKEN", "k-test")
+    monkeypatch.setenv("META_ACCESS_TOKEN", "tok-test")
+
+    st = Storage(str(tmp_path / "state.db"))
+    settings = Settings(
+        mock_mode=False,
+        dry_run=False,
+        projects_file=projects_file,
+        state_db_path=str(tmp_path / "state.db"),
+        meta_access_token="tok-test",
+        scheduler_enabled=False,
+    )
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    # 1. Лид out_of_window — sync_capi обязан пропустить
+    l_old = st.upsert_capi_lead(
+        project_id="kz_clinic",
+        external_id="whatsapp:old",
+        source="whatsapp",
+        phone="+77011110001",
+        phone_hash=hash_phone("+77011110001"),
+        ctwa_clid="ctwa_old",
+        stage="won",
+        capi_status="out_of_window",
+        created_at=now_iso,
+    )
+    ingest_attribution_event(
+        st,
+        AttributionInput(
+            event_id="ev:old:won",
+            project_id="kz_clinic",
+            source="whatsapp",
+            external_id="whatsapp:old",
+            phone="+77011110001",
+            raw_payload={"event_type": "purchase", "capi_lead_id": l_old["id"], "value": 50000},
+        ),
+    )
+
+    # 2. Отменённая продажа (stage='lost') — sync_capi обязан пропустить даже если была failed-доставка
+    l_cancel = st.upsert_capi_lead(
+        project_id="kz_clinic",
+        external_id="crm:cancelled",
+        source="crm",
+        phone="+77011110002",
+        phone_hash=hash_phone("+77011110002"),
+        stage="lost",
+        capi_status="failed",
+        created_at=now_iso,
+    )
+    ingest_attribution_event(
+        st,
+        AttributionInput(
+            event_id="ev:cancel:won",
+            project_id="kz_clinic",
+            source="crm",
+            external_id="crm:cancelled",
+            phone="+77011110002",
+            raw_payload={"event_type": "purchase", "capi_lead_id": l_cancel["id"], "value": 90000},
+        ),
+    )
+
+    # 3. CRM-лид с ctwa_clid -> business_messaging + whatsapp + LeadSubmitted
+    l_crm_wa = st.upsert_capi_lead(
+        project_id="kz_clinic",
+        external_id="crm:wa1",
+        source="crm",
+        phone="+77011110003",
+        phone_hash=hash_phone("+77011110003"),
+        ctwa_clid="ctwa_crm_wa",
+        stage="qualified",
+        created_at=now_iso,
+    )
+    ingest_attribution_event(
+        st,
+        AttributionInput(
+            event_id="ev:crm:wa1:qual",
+            project_id="kz_clinic",
+            source="crm",
+            external_id="crm:wa1",
+            phone="+77011110003",
+            raw_payload={
+                "event_type": "qualified_lead",
+                "capi_lead_id": l_crm_wa["id"],
+                "ctwa_clid": "ctwa_crm_wa",
+            },
+        ),
+    )
+
+    sent_payloads: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent_payloads.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"events_received": 1})
+
+    async def _run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+            return await capi.sync_capi(settings, st, http, "kz_clinic")
+
+    asyncio.run(_run())
+    assert len(sent_payloads) == 1
+    ev = sent_payloads[0]["data"][0]
+    assert ev["event_name"] == "LeadSubmitted"
+    assert ev["action_source"] == "business_messaging"
+    assert ev["messaging_channel"] == "whatsapp"
+    assert ev["user_data"]["ctwa_clid"] == "ctwa_crm_wa"
+
+
+def test_currency_rejects_infinity_and_nan():
+    proj = Project(project_id="p_bad_fx", name="Bad FX", currency="USD")
+    s_inf = Settings(mock_mode=False, currency_rates_json='{"USD": Infinity, "EUR": NaN}')
+
+    async def _run():
+        async with httpx.AsyncClient() as http:
+            r_usd = await currency.resolve_rate_to_kzt("USD", proj, s_inf, http)
+            r_eur = await currency.resolve_rate_to_kzt("EUR", proj, s_inf, http)
+            return r_usd, r_eur
+
+    r_usd, r_eur = asyncio.run(_run())
+    assert r_usd.converted is False and r_usd.rate is None
+    assert r_eur.converted is False and r_eur.rate is None

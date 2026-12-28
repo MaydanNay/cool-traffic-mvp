@@ -620,9 +620,14 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
         target_stage = "won" if event.event_type == "purchase" else "qualified"
         canonical_event_id = f"capi:{project.project_id}:lead:{lead_row['id']}:{target_stage}"
 
+    effective_source = (
+        "whatsapp"
+        if (event.source == "crm" and (event.ctwa_clid or lead_row.get("ctwa_clid")))
+        else event.source
+    )
     effective_qual_name = (
         project.whatsapp_qualified_event(rt.settings)
-        if event.source == "whatsapp"
+        if effective_source == "whatsapp"
         else "Lead"
     )
     raw_event_name = (
@@ -641,7 +646,7 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
         "stage": event.stage,
         "value": float(event.value or 0.0),
         "currency": (event.currency or DISPLAY_CURRENCY).upper(),
-        "messaging_channel": event.source if event.source in ("whatsapp", "instagram") else None,
+        "messaging_channel": effective_source if effective_source in ("whatsapp", "instagram") else None,
         "raw_referral": event.raw_referral or {},
         "capi_lead_id": lead_row["id"],
     }
