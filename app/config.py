@@ -50,6 +50,7 @@ class Settings(BaseModel):
 
     meta_access_token: str | None = None
     meta_api_version: str = "v23.0"
+    fx_rates_kzt: str | None = None  # свои курсы к тенге: «USD=520.5,RUB=5.8», иначе курс Нацбанка РК
     meta_app_secret: str | None = None  # проверка подписи X-Hub-Signature-256 вебхуков Meta
     meta_verify_token: str | None = None  # для общего вебхука /webhooks/meta (один на приложение)
 
@@ -101,6 +102,7 @@ def load_settings() -> Settings:
         log_level=_env_str("LOG_LEVEL", "INFO"),
         projects_file=_env_str("PROJECTS_FILE", "projects.yaml"),
         state_db_path=_env_str("STATE_DB_PATH", "data/state.db"),
+        fx_rates_kzt=_env_str("FX_RATES_KZT"),
         mock_data_dir=_env_str("MOCK_DATA_DIR", "data/mock"),
         api_token=_env_str("API_TOKEN"),
         meta_access_token=_env_str("META_ACCESS_TOKEN"),

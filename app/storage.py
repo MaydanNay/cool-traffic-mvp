@@ -720,6 +720,16 @@ class Storage:
         )
         return self.get_capi_lead(lead_id)
 
+    def capi_leads_created_between(self, project_id: str, start: datetime, end: datetime) -> list[dict]:
+        """Все заявки проекта за [start, end) без ограничения по числу: по ним считаются итоги."""
+        rows = self._query(
+            "SELECT * FROM capi_leads WHERE project_id=? "
+            "AND datetime(created_at) >= datetime(?) AND datetime(created_at) < datetime(?) "
+            "ORDER BY created_at DESC, id DESC",
+            (project_id, _iso(start), _iso(end)),
+        )
+        return [dict(r) for r in rows]
+
     def list_capi_leads(
         self,
         *,

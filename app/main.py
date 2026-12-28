@@ -18,7 +18,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from app import alerts, attribution, capi, capi_dashboard, onboarding, playbooks, reporter, rnp
+from app import ads_report, alerts, attribution, capi, capi_dashboard, onboarding, playbooks, reporter, rnp
 from app.attribution import hash_phone
 from app.config import FEATURE_NAMES, Settings, load_projects, load_settings, select_projects, select_projects_for_workspace
 from app.storage import Storage
@@ -424,6 +424,26 @@ async def analytics_dashboard(
         rt.settings, rt.storage, rt.http,
         project_id=project_id, workspace_id=workspace_id, date_from=date_from, date_to=date_to,
     )
+
+
+@app.get("/analytics/ads", dependencies=[Depends(require_token)])
+async def analytics_ads(
+    rt: Runtime = Depends(get_runtime),
+    project_id: str | None = None,
+    workspace_id: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    refresh: bool = False,
+) -> dict:
+    """Экран «Реклама»: итоги, кампании, группы и объявления с продажами, всё в тенге."""
+    try:
+        return await ads_report.build_ads_report(
+            rt.settings, rt.storage, rt.http,
+            project_id=project_id, workspace_id=workspace_id,
+            date_from=date_from, date_to=date_to, refresh=refresh,
+        )
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e.args[0]))
 
 
 @app.get("/analytics/creatives", dependencies=[Depends(require_token)])
