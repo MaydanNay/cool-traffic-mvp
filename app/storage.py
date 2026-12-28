@@ -630,6 +630,8 @@ class Storage:
             if value is not None and float(value) > 0
             else float(existing.get("value") or 0.0)
         )
+        # Валюта относится к сумме: сообщение без суммы не должно менять валюту прежней покупки
+        next_currency = currency if value is not None and float(value) > 0 else existing.get("currency")
         self._exec(
             """UPDATE capi_leads SET
                 source = COALESCE(NULLIF(?, ''), source),
@@ -666,7 +668,7 @@ class Storage:
                 ctwa_clid,
                 next_stage,
                 next_value,
-                (currency or existing.get("currency") or "KZT").upper(),
+                (next_currency or "KZT").upper(),
                 qualified_event_id,
                 purchase_event_id,
                 capi_status,

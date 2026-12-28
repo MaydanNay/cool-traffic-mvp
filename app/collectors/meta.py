@@ -245,7 +245,7 @@ class MetaClient:
             raise last_error
         raise last_error or MetaAPIError("Meta API: неизвестная ошибка")
 
-    async def _paginate(self, path: str, params: dict, max_pages: int = 20) -> list[dict]:
+    async def _paginate(self, path: str, params: dict, max_pages: int = 20, strict: bool = False) -> list[dict]:
         data = await self._request(path, params)
         items = list(data.get("data", []))
         pages = 1
@@ -255,6 +255,8 @@ class MetaClient:
             items.extend(data.get("data", []))
             next_url = (data.get("paging") or {}).get("next")
             pages += 1
+        if next_url and strict:
+            raise MetaAPIError(f"Meta API: слишком много данных, получено только {len(items)} строк. Выберите период короче")
         return items
 
     async def daily_range(
@@ -484,6 +486,8 @@ class MetaClient:
                 "time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
                 "limit": 200,
             },
+            max_pages=100,
+            strict=True,
         )
         return [
             {
@@ -507,7 +511,7 @@ class MetaClient:
             "adset": "id,name,status,effective_status,daily_budget,lifetime_budget,campaign_id",
             "ad": "id,name,status,effective_status,campaign_id,adset_id",
         }[level]
-        rows = await self._paginate(f"act_{account_id}/{level}s", {"fields": fields, "limit": 200})
+        rows = await self._paginate(f"act_{account_id}/{level}s", {"fields": fields, "limit": 200}, max_pages=100, strict=True)
         return [
             {
                 "id": str(r.get("id") or ""),

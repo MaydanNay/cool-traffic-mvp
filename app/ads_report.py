@@ -114,7 +114,8 @@ def _daily_budget(level: str, obj: dict, adsets_by_campaign: dict[str, list[dict
     return None, "campaign"
 
 
-def _project_rows(project: Project, meta: dict[str, Any], leads: list[dict]) -> dict[str, list[dict]]:
+def _project_rows(project: Project, meta: dict[str, Any], leads: list[dict]) -> tuple[dict[str, list[dict]], int]:
+    """Строки по уровням и число лидов, для которых кампании в кабинете нет."""
     rate = meta["fx"]["rate"]
     insights, objects = meta["insights"], meta["objects"]
 
@@ -165,7 +166,8 @@ def _project_rows(project: Project, meta: dict[str, Any], leads: list[dict]) -> 
                 **_sales(own_leads),
             }))
         out[level] = rows
-    return out
+    shown = {row["id"] for row in out["campaign"]}
+    return out, sum(len(group) for key, group in grouped["campaign"].items() if key not in shown)
 
 
 async def build_ads_report(
@@ -195,6 +197,8 @@ async def build_ads_report(
 
     total = {k: 0 for k in ("spend", "impressions", "clicks", "leads", "qualified", "purchases", "revenue")}
     other = {"leads": 0, "purchases": 0, "revenue": 0.0}
+    unplaced = 0  # есть в итогах, но кампании нет в кабинете: удалена, в архиве или неизвестна
+    foreign: dict[str, dict[str, Any]] = {}  # продажи не в тенге: сложены как есть, экран предупреждает
     rows: dict[str, list[dict]] = {level: [] for level in LEVELS}
     rates: dict[str, dict] = {}
     errors: list[dict[str, str]] = []
@@ -225,7 +229,15 @@ async def build_ads_report(
         total["leads"] += max(account.get("leads") or 0, len(ad_leads))
         for key, value in _sales(ad_leads).items():
             total[key] = round(total[key] + value, 2)
-        for level, level_rows in _project_rows(project, meta, ad_leads).items():
+        for lead in ad_leads:
+            code = (lead.get("currency") or DISPLAY_CURRENCY).upper()
+            if lead.get("stage") == "won" and float(lead.get("value") or 0) > 0 and code != DISPLAY_CURRENCY:
+                bucket = foreign.setdefault(code, {"currency": code, "purchases": 0, "revenue": 0.0})
+                bucket["purchases"] += 1
+                bucket["revenue"] = round(bucket["revenue"] + float(lead["value"]), 2)
+        project_rows, lost = _project_rows(project, meta, ad_leads)
+        unplaced += lost
+        for level, level_rows in project_rows.items():
             rows[level].extend(level_rows)
 
     for level_rows in rows.values():
@@ -237,6 +249,8 @@ async def build_ads_report(
         "projects_count": len(projects),  # сколько кабинетов опрошено, включая сбойные
         "totals": with_ratios(total),
         "other": other,
+        "unplaced_leads": unplaced,
+        "foreign_sales": list(foreign.values()),
         "rates": list(rates.values()),
         "campaigns": rows["campaign"],
         "adsets": rows["adset"],

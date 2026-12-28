@@ -164,5 +164,28 @@ def test_leads_not_capped_and_counted_in_local_days(tmp_path):
     assert _run(cfg, st, _meta("KZT"))["totals"]["leads"] == 621
 
 
+def test_sale_currency_survives_next_message_and_is_reported(tmp_path):
+    cfg, st = _env(tmp_path, "p1")
+    st.upsert_capi_lead(project_id="p1", external_id="1", stage="won", value=900, currency="RUB", ad_id="a1",
+                        created_at="2026-12-03T10:00:00+00:00")
+    _lead(st, "p1", "1")  # клиент написал ещё раз: сообщение без суммы
+    _lead(st, "p1", "2", ad_id="deleted-ad")
+    r = _run(cfg, st, _meta("KZT"))
+    assert r["foreign_sales"] == [{"currency": "RUB", "purchases": 1, "revenue": 900}]
+    assert r["unplaced_leads"] == 1
+
+
+def test_truncated_meta_answer_is_an_error(tmp_path):
+    cfg, st = _env(tmp_path, "p1")
+
+    def endless(request: httpx.Request) -> httpx.Response:
+        if request.url.path.count("/") == 2:
+            return httpx.Response(200, json={"currency": "KZT"})
+        return httpx.Response(200, json={"data": [], "paging": {"next": str(request.url)}})
+
+    r = _run(cfg, st, httpx.MockTransport(endless))
+    assert "слишком много данных" in r["errors"][0]["error"]
+
+
 def test_nbk_quant_and_unknown_currency():
     assert fx.parse_nbk_rates(NBK_XML) == {"USD": 500, "KRW": 0.35}
