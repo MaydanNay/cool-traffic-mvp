@@ -152,6 +152,38 @@ class MockMetaClient:
             })
         return rows
 
+    async def account_currency(self, account_id: str) -> str:
+        return "KZT"  # демо-суммы витрины сразу считаются тенге
+
+    async def level_insights(
+        self, account_id: str, level: str, since: date, until: date, lead_types: list[str]
+    ) -> list[dict]:
+        ads = await self.ad_insights_with_creatives(account_id, since, until, lead_types)
+        numbers = ("spend", "impressions", "clicks", "leads")
+        rows: dict[str, dict] = {}
+        for ad in ads:
+            key = str(ad.get(f"{level}_id") or "")
+            row = rows.setdefault(key, {
+                "id": key,
+                "name": f"Лиды | {ad['ad_name']}" if level == "campaign" else ad.get(f"{level}_name") or "",
+                "campaign_id": ad["campaign_id"],
+                "adset_id": ad["adset_id"],
+                **dict.fromkeys(numbers, 0),
+            })
+            for n in numbers:
+                row[n] = round(row[n] + ad[n], 2)
+            row["reach"] = int(row["impressions"] * 0.82)
+        return list(rows.values())
+
+    async def level_objects(self, account_id: str, level: str, currency: str) -> list[dict]:
+        day = datetime.now(self.tz).date()
+        rows = await self.level_insights(account_id, level, day, day, [])
+        for idx, row in enumerate(rows, 1):
+            row["status"] = row["own_status"] = "ACTIVE" if idx < 4 else "PAUSED"
+            row["daily_budget"] = 5000.0 if level == "campaign" else None
+            row["lifetime_budget"] = None
+        return rows
+
     async def region_breakdown(
         self, account_id: str, since: date, until: date, lead_types: list[str]
     ) -> list[dict]:

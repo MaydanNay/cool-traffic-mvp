@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import logging
 from collections import Counter
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import httpx
 
@@ -18,6 +19,7 @@ from app.attribution import hash_phone
 from app.capi import send_capi_event
 from app.collectors.meta import get_meta_client
 from app.config import Project, Settings, select_projects_for_workspace
+from app.fx import rate_to_kzt
 from app.storage import Storage
 
 log = logging.getLogger(__name__)
@@ -323,12 +325,12 @@ def ensure_mock_leads_seeded(settings: Settings, storage: Storage, projects: lis
                 )
 
 
-def _leads_in_range(storage: Storage, project_id: str | None, since: date, until: date) -> list[dict]:
-    return storage.list_capi_leads(
-        project_id=project_id,
-        date_from=since.isoformat(),
-        date_to=until.isoformat(),
-        limit=500,
+def _leads_in_range(storage: Storage, project_id: str, since: date, until: date, tz: ZoneInfo) -> list[dict]:
+    """Заявки за дни периода по часовому поясу сервиса (в базе время хранится в UTC)."""
+    return storage.capi_leads_created_between(
+        project_id,
+        datetime.combine(since, time.min, tzinfo=tz),
+        datetime.combine(until + timedelta(days=1), time.min, tzinfo=tz),
     )
 
 
@@ -358,7 +360,7 @@ async def build_dashboard_overview(
     errors: list[dict[str, str]] = []
 
     for project in projects:
-        proj_leads = _leads_in_range(storage, project.project_id, since, until)
+        proj_leads = _leads_in_range(storage, project.project_id, since, until, settings.tz)
         all_leads.extend(proj_leads)
 
         p_spend = 0.0
@@ -368,13 +370,14 @@ async def build_dashboard_overview(
 
         try:
             meta = get_meta_client(project, settings, http)
+            currency = await meta.account_currency(project.meta_ad_account_id or "")
+            rate = (await rate_to_kzt(settings, http, currency, until))["rate"]
             d_rows = await meta.daily_range(
                 project.meta_ad_account_id or "", since, until, project.lead_action_types
             )
             for day, row in d_rows.items():
                 ds = day.isoformat()
-                # В MOCK_MODE коэффициенты mock_meta_daily рассчитаны в RUB — для витрины отображаем как KZT
-                day_spend = float(row.spend or 0.0)
+                day_spend = float(row.spend or 0.0) * rate
                 p_spend += day_spend
                 p_imp += int(row.impressions or 0)
                 p_clk += int(row.clicks or 0)
@@ -397,7 +400,7 @@ async def build_dashboard_overview(
                     rname,
                     {"region": rname, "spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0, "purchases": 0, "revenue": 0.0},
                 )
-                rb["spend"] += float(rr.get("spend") or 0.0)
+                rb["spend"] += float(rr.get("spend") or 0.0) * rate
                 rb["impressions"] += int(rr.get("impressions") or 0)
                 rb["clicks"] += int(rr.get("clicks") or 0)
                 rb["leads"] += int(rr.get("leads") or 0)
@@ -527,7 +530,7 @@ async def build_creatives_analytics(
     errors: list[dict[str, str]] = []
 
     for project in projects:
-        proj_leads = _leads_in_range(storage, project.project_id, since, until)
+        proj_leads = _leads_in_range(storage, project.project_id, since, until, settings.tz)
         leads_by_ad: dict[str, list[dict]] = {}
         for l in proj_leads:
             aid = str(l.get("ad_id") or "").strip()
@@ -536,6 +539,8 @@ async def build_creatives_analytics(
 
         try:
             meta = get_meta_client(project, settings, http)
+            currency = await meta.account_currency(project.meta_ad_account_id or "")
+            rate = (await rate_to_kzt(settings, http, currency, until))["rate"]
             d_rows = await meta.daily_range(
                 project.meta_ad_account_id or "", since, until, project.lead_action_types
             )
@@ -545,7 +550,7 @@ async def build_creatives_analytics(
                     ds,
                     {"date": ds, "spend": 0.0, "leads": 0, "purchases": 0, "revenue": 0.0},
                 )
-                b["spend"] += float(row.spend or 0.0)
+                b["spend"] += float(row.spend or 0.0) * rate
                 b["leads"] += int(row.leads or 0)
 
             for l in proj_leads:
@@ -564,7 +569,7 @@ async def build_creatives_analytics(
             for ad in ad_rows:
                 ad_id = str(ad.get("ad_id") or "")
                 ad_leads = leads_by_ad.get(ad_id, [])
-                spend = round(float(ad.get("spend") or 0.0), 2)
+                spend = round(float(ad.get("spend") or 0.0) * rate, 2)
                 leads_cnt = int(ad.get("leads") or 0) or len(ad_leads)
                 qualified_cnt = sum(1 for l in ad_leads if l.get("stage") in ("qualified", "won"))
                 purchases_cnt = sum(1 for l in ad_leads if l.get("stage") == "won")

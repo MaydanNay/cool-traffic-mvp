@@ -190,6 +190,10 @@ class Storage:
         with closing(self._conn()) as conn, conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            # Один раз: CRM присылала суммы в тенге с подписью RUB. Меняем подпись, суммы те же.
+            if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
+                conn.execute("UPDATE capi_leads SET currency='KZT' WHERE currency='RUB'")
+                conn.execute("PRAGMA user_version = 1")
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30)
@@ -630,6 +634,8 @@ class Storage:
             if value is not None and float(value) > 0
             else float(existing.get("value") or 0.0)
         )
+        # Валюта относится к сумме: сообщение без суммы не должно менять валюту прежней покупки
+        next_currency = currency if value is not None and float(value) > 0 else existing.get("currency")
         self._exec(
             """UPDATE capi_leads SET
                 source = COALESCE(NULLIF(?, ''), source),
@@ -666,7 +672,7 @@ class Storage:
                 ctwa_clid,
                 next_stage,
                 next_value,
-                (currency or existing.get("currency") or "KZT").upper(),
+                (next_currency or "KZT").upper(),
                 qualified_event_id,
                 purchase_event_id,
                 capi_status,
@@ -719,6 +725,16 @@ class Storage:
             ),
         )
         return self.get_capi_lead(lead_id)
+
+    def capi_leads_created_between(self, project_id: str, start: datetime, end: datetime) -> list[dict]:
+        """Все заявки проекта за [start, end) без ограничения по числу: по ним считаются итоги."""
+        rows = self._query(
+            "SELECT * FROM capi_leads WHERE project_id=? "
+            "AND datetime(created_at) >= datetime(?) AND datetime(created_at) < datetime(?) "
+            "ORDER BY created_at DESC, id DESC",
+            (project_id, _iso(start), _iso(end)),
+        )
+        return [dict(r) for r in rows]
 
     def list_capi_leads(
         self,

@@ -174,6 +174,14 @@ class MetaSource(Protocol):
         self, account_id: str, since: date, until: date, lead_types: list[str]
     ) -> list[dict[str, Any]]: ...
 
+    async def account_currency(self, account_id: str) -> str: ...
+
+    async def level_insights(
+        self, account_id: str, level: str, since: date, until: date, lead_types: list[str]
+    ) -> list[dict[str, Any]]: ...
+
+    async def level_objects(self, account_id: str, level: str, currency: str) -> list[dict[str, Any]]: ...
+
 
 def extract_leads(actions: list[dict] | None, lead_types: list[str]) -> int:
     """Берём первый тип из списка, который присутствует в actions (типы Meta пересекаются)."""
@@ -237,7 +245,7 @@ class MetaClient:
             raise last_error
         raise last_error or MetaAPIError("Meta API: неизвестная ошибка")
 
-    async def _paginate(self, path: str, params: dict, max_pages: int = 20) -> list[dict]:
+    async def _paginate(self, path: str, params: dict, max_pages: int = 20, strict: bool = False) -> list[dict]:
         data = await self._request(path, params)
         items = list(data.get("data", []))
         pages = 1
@@ -247,6 +255,8 @@ class MetaClient:
             items.extend(data.get("data", []))
             next_url = (data.get("paging") or {}).get("next")
             pages += 1
+        if next_url and strict:
+            raise MetaAPIError(f"Meta API: слишком много данных, получено только {len(items)} строк. Выберите период короче")
         return items
 
     async def daily_range(
@@ -450,6 +460,71 @@ class MetaClient:
                 "leads": leads,
             })
         return result
+
+    async def account_currency(self, account_id: str) -> str:
+        info = await self._request(f"act_{account_id}", {"fields": "currency"})
+        return str(info.get("currency") or "")
+
+    async def level_insights(
+        self, account_id: str, level: str, since: date, until: date, lead_types: list[str]
+    ) -> list[dict[str, Any]]:
+        """Итоги за период по кабинету, кампаниям, группам или объявлениям.
+
+        Охват нельзя складывать между уровнями, поэтому каждый уровень запрашивается отдельно.
+        """
+        ids = {
+            "account": "",
+            "campaign": "campaign_id,campaign_name,",
+            "adset": "campaign_id,adset_id,adset_name,",
+            "ad": "campaign_id,adset_id,ad_id,ad_name,",
+        }[level]
+        rows = await self._paginate(
+            f"act_{account_id}/insights",
+            {
+                "level": level,
+                "fields": f"{ids}spend,impressions,reach,clicks,actions",
+                "time_range": json.dumps({"since": since.isoformat(), "until": until.isoformat()}),
+                "limit": 200,
+            },
+            max_pages=100,
+            strict=True,
+        )
+        return [
+            {
+                "id": str(r.get(f"{level}_id") or ""),
+                "name": r.get(f"{level}_name") or "",
+                "campaign_id": str(r.get("campaign_id") or ""),
+                "adset_id": str(r.get("adset_id") or ""),
+                "spend": float(r.get("spend") or 0),
+                "impressions": int(r.get("impressions") or 0),
+                "reach": int(r.get("reach") or 0),
+                "clicks": int(r.get("clicks") or 0),
+                "leads": extract_leads(r.get("actions"), lead_types),
+            }
+            for r in rows
+        ]
+
+    async def level_objects(self, account_id: str, level: str, currency: str) -> list[dict[str, Any]]:
+        """Статусы, бюджеты и вложенность кампаний, групп или объявлений (без архивных)."""
+        fields = {
+            "campaign": "id,name,status,effective_status,daily_budget,lifetime_budget",
+            "adset": "id,name,status,effective_status,daily_budget,lifetime_budget,campaign_id",
+            "ad": "id,name,status,effective_status,campaign_id,adset_id",
+        }[level]
+        rows = await self._paginate(f"act_{account_id}/{level}s", {"fields": fields, "limit": 200}, max_pages=100, strict=True)
+        return [
+            {
+                "id": str(r.get("id") or ""),
+                "name": r.get("name") or "",
+                "status": r.get("effective_status"),
+                "own_status": r.get("status"),
+                "campaign_id": str(r.get("campaign_id") or ""),
+                "adset_id": str(r.get("adset_id") or ""),
+                "daily_budget": _money(r.get("daily_budget"), currency) or None,
+                "lifetime_budget": _money(r.get("lifetime_budget"), currency) or None,
+            }
+            for r in rows
+        ]
 
     async def region_breakdown(
         self, account_id: str, since: date, until: date, lead_types: list[str]
