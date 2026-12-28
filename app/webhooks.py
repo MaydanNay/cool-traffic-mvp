@@ -618,6 +618,10 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
         created_at=existing_lead["created_at"] if existing_lead else created_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
     )
 
+    # Продажа без суммы (0) должна заменить прежнюю сумму, а upsert нули пропускает
+    if event.event_type == "purchase" and event.value == 0 and lead_row["value"]:
+        lead_row = rt.storage.update_capi_lead_stage(lead_row["id"], value=0.0) or lead_row
+
     capi_result: dict[str, Any] | None = None
     if event.event_type in ("qualified_lead", "purchase"):
         target_stage = "won" if event.event_type == "purchase" else "qualified"

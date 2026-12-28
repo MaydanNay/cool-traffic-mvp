@@ -215,6 +215,10 @@ async def dispatch_lead_capi_conversion(
     else:
         effective_source = source
 
+    # Стадию и сумму пишем до отправки: пока Meta отвечает, продажу могут отменить или исправить
+    storage.update_capi_lead_stage(
+        lead_id, stage=next_stage, value=value if target_stage == "won" else None, currency=cur
+    )
     res = await send_capi_event(
         settings,
         storage,
@@ -234,9 +238,6 @@ async def dispatch_lead_capi_conversion(
     err_msg = res.get("error")
     storage.update_capi_lead_stage(
         lead_id,
-        stage=next_stage,
-        value=value if target_stage == "won" else None,
-        currency=cur,
         qualified_event_id=event_id if target_stage == "qualified" else None,
         purchase_event_id=event_id if target_stage == "won" else None,
         capi_status=st if st != "duplicate" else "sent",
