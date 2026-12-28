@@ -228,6 +228,16 @@ def build_attribution_summary(storage: Storage, project_id: str | None = None) -
         cnt, rev = purchases_by_lead.get(key_id, (0, 0.0))
         purchases_by_lead[key_id] = (cnt + 1, rev + float(d.get("value") or 0.0))
 
+    # Один клиент — один лид, сколько бы он ни написал. Относим его к первому событию с рекламой
+    lead_events: dict[tuple, dict] = {}
+    for e in events:
+        if e.get("source") == "crm":
+            continue
+        key = (e["project_id"], e.get("external_id") or e["event_id"])
+        if key not in lead_events or (e.get("ad_id") and not lead_events[key].get("ad_id")):
+            lead_events[key] = e
+    lead_event_ids = {e["event_id"] for e in lead_events.values()}
+
     enriched: list[dict] = []
     for e in events:
         p_cnt, p_rev = purchases_by_lead.get(e["event_id"], (0, 0.0))
@@ -239,7 +249,7 @@ def build_attribution_summary(storage: Storage, project_id: str | None = None) -
             "campaign_id": e.get("campaign_id") or "unknown",
             "ad_id": e.get("ad_id") or "unknown",
             "spend": float(e.get("spend") or 0.0),
-            "leads": 0 if is_crm else 1,
+            "leads": 1 if e["event_id"] in lead_event_ids else 0,
             "purchases": p_cnt,
             "revenue": p_rev,
         })

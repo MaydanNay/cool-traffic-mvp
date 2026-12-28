@@ -1,4 +1,4 @@
-"""Отмена продажи и отправка каждой покупки в Meta ровно один раз."""
+"""Отмена продажи и отправка каждого лида и покупки в Meta ровно один раз."""
 from __future__ import annotations
 
 import json
@@ -100,3 +100,37 @@ def test_cancel_changes_nothing_without_a_sale(env):
     post("qualified_lead", "q1")
     assert post("sale_cancelled", "c2", stage="lost")["status"] == "unchanged"
     assert st.get_capi_lead(1)["stage"] == "qualified"
+
+
+def test_client_is_one_lead_in_meta_once_qualified(env):
+    post, sync, sent, _, st = env
+    for i in range(4):
+        post("inbound_message", f"m{i}")
+    post("lead_captured", "l1")
+    sync()
+    assert sent == []
+    assert len(st.list_attribution_events("p")) == 5
+
+    post("qualified_lead", "deal:1:stage:qualified")
+    post("inbound_message", "m9")
+    post("qualified_lead", "deal:2:stage:qualified")  # вторая сделка того же клиента
+    sync()
+    sync()
+    assert [s[:2] for s in sent] == [("Lead", "capi:p:lead:1:qualified")]
+
+    post("inbound_message", "x1", platform_user_id="7702", phone="+77010003344", ad_id=None)
+    post("inbound_message", "x2", platform_user_id="7702", phone="+77010003344", ad_id="a2")
+    summary = build_attribution_summary(st, "p")
+    assert summary["totals"]["leads"] == 2
+    assert {row["key"]: row["leads"] for row in summary["by_ad"] if row["leads"]} == {"a1": 1, "a2": 1}
+
+
+def test_failed_lead_is_retried_once(env):
+    post, sync, sent, meta, _ = env
+    post("inbound_message", "m1")
+    meta["status"] = 400
+    post("qualified_lead", "q1")
+    meta["status"] = 200
+    sync()
+    sync()
+    assert [s[:2] for s in sent] == [("Lead", "capi:p:lead:1:qualified")]
