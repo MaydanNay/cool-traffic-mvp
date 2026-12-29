@@ -215,6 +215,11 @@ class Storage:
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(capi_leads)").fetchall()}
             if "closed_at" not in cols:
                 conn.execute("ALTER TABLE capi_leads ADD COLUMN closed_at TEXT")
+            # Идемпотентный бэкфилл: старые оплаченные сделки получают дату последнего изменения/создания
+            conn.execute(
+                "UPDATE capi_leads SET closed_at = COALESCE(updated_at, created_at) "
+                "WHERE stage = 'won' AND closed_at IS NULL"
+            )
             # Один раз: CRM присылала суммы в тенге с подписью RUB. Меняем подпись, суммы те же.
             if conn.execute("PRAGMA user_version").fetchone()[0] < 1:
                 conn.execute("UPDATE capi_leads SET currency='KZT' WHERE currency='RUB'")
@@ -663,7 +668,12 @@ class Storage:
         # Валюта относится к сумме: сообщение без суммы не должно менять валюту прежней покупки
         next_currency = currency if value is not None and float(value) > 0 else existing.get("currency")
         if next_stage == "won":
-            next_closed_at = existing.get("closed_at") or closed_at or now_iso
+            fallback_existing_closed = (
+                (existing.get("updated_at") or existing.get("created_at"))
+                if cur_stage == "won"
+                else None
+            )
+            next_closed_at = existing.get("closed_at") or fallback_existing_closed or closed_at or now_iso
         else:
             next_closed_at = None
         self._exec(
@@ -744,7 +754,12 @@ class Storage:
         next_error = None if clear_error else (capi_error if capi_error is not None else existing.get("capi_error"))
         now_iso = _iso(utcnow())
         if stage == "won":
-            next_closed_at = existing.get("closed_at") or closed_at or now_iso
+            fallback_existing_closed = (
+                (existing.get("updated_at") or existing.get("created_at"))
+                if existing.get("stage") == "won"
+                else None
+            )
+            next_closed_at = existing.get("closed_at") or fallback_existing_closed or closed_at or now_iso
         else:
             next_closed_at = None
         self._exec(

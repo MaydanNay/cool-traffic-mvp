@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 
 from app.attribution import find_conversion_lead, match_conversion_to_lead
-from app.config import Project, Settings, select_projects
+from app.config import Project, Settings, select_projects_for_workspace
 from app.storage import Storage
 
 log = logging.getLogger(__name__)
@@ -327,13 +327,14 @@ async def sync_capi(
     storage: Storage,
     http: httpx.AsyncClient,
     project_id: str | None = None,
+    workspace_id: str | None = None,
 ) -> dict[str, Any]:
     """Синхронизирует неотправленные события атрибуции/конверсий с Meta CAPI."""
     results, errors, skipped = {}, {}, {}
     real_send = not settings.mock_mode and not settings.dry_run
     oldest = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat(timespec="seconds")
 
-    for project in select_projects(settings, project_id):
+    for project in select_projects_for_workspace(settings, project_id, workspace_id):
         if not project.capi_on:
             skipped[project.project_id] = "feature disabled"
             continue
@@ -372,6 +373,33 @@ async def sync_capi(
                 lead = storage.find_capi_lead_by_external(project.project_id, ev.get("external_id") or "")
 
             ctwa_clid = raw.get("ctwa_clid") or (lead.get("ctwa_clid") if lead else None)
+            # Обогащаем fbc/fbp/email_hash/ctwa_clid/page_id из сматченного лида ДО расчёта effective_source и event_name
+            fbc, fbp = ev.get("fbc"), ev.get("fbp")
+            phone_hash, email_hash = ev.get("phone_hash"), ev.get("email_hash")
+            page_id = raw.get("page_id")
+            meta_lead_id = raw.get("meta_lead_id")
+            messaging_channel = raw.get("messaging_channel")
+            if is_crm:
+                matched = match_conversion_to_lead(
+                    storage,
+                    project.project_id,
+                    external_id=raw.get("lead_id") or ev.get("external_id"),
+                    phone=raw.get("phone"),
+                )
+                if matched:
+                    fbc = fbc or matched.get("fbc")
+                    fbp = fbp or matched.get("fbp")
+                    phone_hash = phone_hash or matched.get("phone_hash")
+                    email_hash = email_hash or matched.get("email_hash")
+                    try:
+                        matched_raw = json.loads(matched.get("raw_payload_json") or "{}")
+                    except Exception:
+                        matched_raw = {}
+                    ctwa_clid = ctwa_clid or matched_raw.get("ctwa_clid")
+                    page_id = page_id or matched_raw.get("page_id")
+                    meta_lead_id = meta_lead_id or matched_raw.get("meta_lead_id")
+                    messaging_channel = messaging_channel or matched_raw.get("messaging_channel")
+
             effective_source = str(ev.get("source") or "web")
             if effective_source == "crm" and ctwa_clid:
                 effective_source = "whatsapp"
@@ -413,33 +441,6 @@ async def sync_capi(
                     continue
                 if stage == "won":
                     value, currency = float(lead.get("value") or 0.0), "KZT"
-
-            # Для CRM-оплаты обогащаем fbc/fbp/email_hash/ctwa_clid/page_id из сматченного лида
-            fbc, fbp = ev.get("fbc"), ev.get("fbp")
-            phone_hash, email_hash = ev.get("phone_hash"), ev.get("email_hash")
-            page_id = raw.get("page_id")
-            meta_lead_id = raw.get("meta_lead_id")
-            messaging_channel = raw.get("messaging_channel")
-            if is_crm:
-                matched = match_conversion_to_lead(
-                    storage,
-                    project.project_id,
-                    external_id=raw.get("lead_id") or ev.get("external_id"),
-                    phone=raw.get("phone"),
-                )
-                if matched:
-                    fbc = fbc or matched.get("fbc")
-                    fbp = fbp or matched.get("fbp")
-                    phone_hash = phone_hash or matched.get("phone_hash")
-                    email_hash = email_hash or matched.get("email_hash")
-                    try:
-                        matched_raw = json.loads(matched.get("raw_payload_json") or "{}")
-                    except Exception:
-                        matched_raw = {}
-                    ctwa_clid = ctwa_clid or matched_raw.get("ctwa_clid")
-                    page_id = page_id or matched_raw.get("page_id")
-                    meta_lead_id = meta_lead_id or matched_raw.get("meta_lead_id")
-                    messaging_channel = messaging_channel or matched_raw.get("messaging_channel")
 
             if effective_source == "whatsapp" or (ev.get("source") == "crm" and ctwa_clid):
                 effective_source = "whatsapp"

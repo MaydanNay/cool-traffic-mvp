@@ -218,7 +218,10 @@ def require_onboarding_auth(
 async def _run(rt: Runtime, name: str, **kwargs: Any) -> JSONResponse:
     if kwargs.get("project_id"):
         try:
-            select_projects(rt.settings, kwargs["project_id"])
+            if kwargs.get("workspace_id") is not None:
+                select_projects_for_workspace(rt.settings, kwargs["project_id"], kwargs["workspace_id"])
+            else:
+                select_projects(rt.settings, kwargs["project_id"])
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e.args[0]))
     try:
@@ -293,9 +296,18 @@ async def run_report(
 
 
 @app.post("/run/capi-sync", dependencies=[Depends(require_token)])
-async def run_capi_sync(rt: Runtime = Depends(get_runtime), project_id: str | None = None):
-    """Ручной прогон матчинга и отправки событий атрибуции в Meta CAPI."""
-    return await _run(rt, "capi_sync", project_id=project_id)
+async def run_capi_sync(
+    rt: Runtime = Depends(get_runtime),
+    project_id: str | None = None,
+    workspace_id: str | None = None,
+):
+    """Ручной прогон матчинга и отправки событий атрибуции в Meta CAPI (с изоляцией по workspace_id)."""
+    if project_id:
+        try:
+            select_projects_for_workspace(rt.settings, project_id, workspace_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e.args[0]))
+    return await _run(rt, "capi_sync", project_id=project_id, workspace_id=workspace_id)
 
 
 @app.post("/run/playbooks", dependencies=[Depends(require_token)])
