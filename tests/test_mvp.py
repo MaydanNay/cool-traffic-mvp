@@ -133,6 +133,8 @@ def test_api_token(client, monkeypatch):
     assert client.post("/run/alerts", headers={"X-API-Key": "t0k"}).status_code == 200
     assert client.get("/health").status_code == 200  # health и страница — без токена
     assert client.get("/").status_code == 200
+    font = client.get("/assets/medeo-sans.woff2")
+    assert font.status_code == 200 and font.headers["content-type"] == "font/woff2"
 
 
 # ---------------------------------------------------------------- юнит-тесты

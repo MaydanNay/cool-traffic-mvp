@@ -779,3 +779,10 @@ async def telegram_test(payload: TelegramTestRequest, rt: Runtime = Depends(get_
 async def index():
     """Веб-панель. Сама страница данных не содержит — всё грузится через API (с X-API-Key, если задан)."""
     return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/assets/medeo-sans.woff2", include_in_schema=False)
+async def panel_font():
+    """Шрифт панели (SIL OFL 1.1, лицензия рядом с файлом)."""
+    return FileResponse(STATIC_DIR / "fonts" / "MedeoSansVariable.woff2", media_type="font/woff2",
+                        headers={"Cache-Control": "public, max-age=604800"})
