@@ -76,6 +76,7 @@
 
   .workspace { flex: 1; min-width: 0; margin: 8px 8px 8px 0; overflow-y: auto; border-radius: 16px;
                background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
+  .workspace:focus { outline: none; }
   header { background: var(--panel); position: sticky; top: 0; z-index: 5; }
   .bar { max-width: 1288px; margin: 0 auto; padding: 18px 28px 14px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .view-title { font-weight: 600; font-size: 24px; letter-spacing: -.02em; line-height: 1.2; margin: 0; }
@@ -194,7 +195,7 @@
   .ct-select.open .ct-select-arrow { transform: rotate(180deg); }
   .ct-select-menu {
     position: absolute; top: calc(100% + 6px); right: 0; min-width: 100%; width: max-content; max-width: min(320px, calc(100vw - 32px));
-    max-height: 280px; overflow-y: auto; z-index: 40; background: var(--raised); border-radius: 14px;
+    max-height: min(280px, 48vh); overflow-y: auto; z-index: 40; background: var(--raised); border-radius: 14px;
     padding: 6px; box-shadow: var(--popover); display: none;
   }
   .ct-select.open .ct-select-menu { display: block; }
@@ -252,6 +253,7 @@
     input, .ct-select-btn { font-size: 16px; }
     .modal { padding: 18px 16px; border-radius: 20px; }
   }
+  @media (max-width: 359px) { .stat-val { font-size: 18px !important; } }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } .spin { animation-duration: 2s; } }
 </style>
 </head>
@@ -293,7 +295,7 @@
     </nav>
   </aside>
 
-  <div class="workspace">
+  <div class="workspace" tabindex="-1">
     <header>
       <div class="bar">
         <h1 class="view-title" id="view-title">Обзор</h1>
@@ -1067,6 +1069,8 @@
     const ic = ICONS[el.dataset.ico];
     if (ic) el.append(svgIcon(ic, 16));
   });
+  const workspace = $(".workspace");
+  const settingsModal = $("#settings-modal");
   const navBtns = document.querySelectorAll(".nav-btn[data-view]");
   const viewPanels = document.querySelectorAll(".view-panel[data-panel]");
   function activateView(name) {
@@ -1075,7 +1079,15 @@
     viewPanels.forEach(p => p.classList.toggle("hidden", p.dataset.panel !== valid));
     $("#view-title").textContent = VIEW_TITLES[valid] || "Обзор";
     localStorage.setItem("ct_active_view", valid);
+    workspace.scrollTop = 0;
   }
+  // Прокручивается панель, а не страница: без фокуса в ней PageDown и стрелки никуда не попадут
+  const SCROLL_KEYS = ["PageDown", "PageUp", "ArrowDown", "ArrowUp", "Home", "End"];
+  document.addEventListener("keydown", (e) => {
+    const at = document.activeElement;
+    if (SCROLL_KEYS.includes(e.key) && settingsModal.classList.contains("hidden")
+        && (at === document.body || at.classList.contains("nav-btn"))) workspace.focus({ preventScroll: true });
+  });
   navBtns.forEach(b => b.addEventListener("click", () => activateView(b.dataset.view)));
   document.querySelectorAll("[data-jump]").forEach(b => b.addEventListener("click", () => activateView(b.dataset.jump)));
   activateView(localStorage.getItem("ct_active_view") || "overview");
@@ -1159,7 +1171,6 @@
 
   // ---- настройки времени и часового пояса
   const settingsBtn = $("#settings-btn");
-  const settingsModal = $("#settings-modal");
   const settingsErr = $("#settings-error");
   settingsBtn.append(svgIcon(ICONS.gear, 17, "", "0 0 24 24"));
   $("#settings-close").append(svgIcon(ICONS.close, 15));
