@@ -6,6 +6,7 @@ import json
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
@@ -194,3 +195,24 @@ def test_quiz_in_all_leads_mode_sends_one_lead(env):
     post("qualified_lead", "deal:1:stage:qualified", source="web")
     sync()
     assert [s[:2] for s in sent] == [("Lead", "capi:p:lead:1:qualified")]
+
+
+def test_late_purchase_keeps_real_sale_date(env):
+    post, _, _, _, st = env
+    sold = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat(timespec="seconds")
+    post("purchase", "late", value=5000, timestamp=sold)
+    lead = st.find_capi_lead_by_external("p", "whatsapp:7701")
+    assert lead["stage"] == "won" and lead["closed_at"] == sold
+
+
+def test_leads_are_found_by_russian_name_and_local_day(env):
+    st = env[4]
+    # 20:30 UTC = 01:30 следующего дня в Алматы
+    st.upsert_capi_lead(project_id="p", external_id="n", source="whatsapp", lead_name="Айнур Сапарова",
+                        created_at="2026-12-20T20:30:00+00:00")
+    tz = ZoneInfo("Asia/Almaty")
+    for q in ("Айнур", "айнур", "САПАРОВА"):
+        assert st.count_capi_leads(project_id="p", q=q) == 1
+    assert st.count_capi_leads(project_id="p", date_from="2026-12-21", date_to="2026-12-21", tz=tz) == 1
+    assert st.count_capi_leads(project_id="p", date_from="2026-12-20", date_to="2026-12-20", tz=tz) == 0
+    assert st.count_capi_leads(project_id="p", date_from="мусор") == 1
