@@ -156,14 +156,20 @@ def _build_four_stage_funnel(
     leads: list[dict],
     spend: float,
     meta_leads_fallback: int = 0,
+    *,
+    won_override: int | None = None,
 ) -> list[dict[str, Any]]:
     """Строит 4 ключевых этапа воронки продаж со стоимостью достижения каждого этапа."""
-    stage_new = max(len(leads), meta_leads_fallback)
-    stage_in_progress = sum(
-        1 for l in leads if l.get("stage") in ("in_progress", "qualified", "won")
+    stage_won = won_override if won_override is not None else sum(1 for l in leads if l.get("stage") == "won")
+    stage_qualified = max(
+        sum(1 for l in leads if l.get("stage") in ("qualified", "won")),
+        stage_won,
     )
-    stage_qualified = sum(1 for l in leads if l.get("stage") in ("qualified", "won"))
-    stage_won = sum(1 for l in leads if l.get("stage") == "won")
+    stage_in_progress = max(
+        sum(1 for l in leads if l.get("stage") in ("in_progress", "qualified", "won")),
+        stage_qualified,
+    )
+    stage_new = max(len(leads), meta_leads_fallback, stage_in_progress)
 
     raw_stages = [
         ("new", "Обращение / Лид", stage_new),
@@ -413,7 +419,16 @@ def ensure_mock_leads_seeded(settings: Settings, storage: Storage, projects: lis
 
 
 def _leads_in_range(storage: Storage, project_id: str, since: date, until: date, tz: ZoneInfo) -> list[dict]:
-    """Заявки, созданные ИЛИ оплаченные (closed_at) за дни периода по часовому поясу сервиса."""
+    """Когортные заявки проекта за дни периода (по created_at) — для экрана «Реклама»."""
+    return storage.capi_leads_created_between(
+        project_id,
+        datetime.combine(since, time.min, tzinfo=tz),
+        datetime.combine(until + timedelta(days=1), time.min, tzinfo=tz),
+    )
+
+
+def _leads_for_dashboard(storage: Storage, project_id: str, since: date, until: date, tz: ZoneInfo) -> list[dict]:
+    """Заявки, созданные ИЛИ оплаченные (closed_at) за дни периода — для дашборда и креативов."""
     return storage.capi_leads_for_analytics(
         project_id,
         datetime.combine(since, time.min, tzinfo=tz),
@@ -451,7 +466,7 @@ async def build_dashboard_overview(
     since_iso, until_iso = since.isoformat(), until.isoformat()
 
     for project in projects:
-        proj_rows = _leads_in_range(storage, project.project_id, since, until, settings.tz)
+        proj_rows = _leads_for_dashboard(storage, project.project_id, since, until, settings.tz)
         proj_leads = [
             l for l in proj_rows
             if (cd := _lead_created_date(l, settings.tz)) is not None and since_iso <= cd <= until_iso
@@ -469,6 +484,7 @@ async def build_dashboard_overview(
         p_imp = 0
         p_clk = 0
         p_meta_leads = 0
+        meta_regions: set[str] = set()
 
         try:
             meta = get_meta_client(project, settings, http)
@@ -498,6 +514,7 @@ async def build_dashboard_overview(
             )
             for rr in reg_rows:
                 rname = normalize_region_name(rr.get("region"))
+                meta_regions.add(rname)
                 rb = region_map.setdefault(
                     rname,
                     {"region": rname, "spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0, "purchases": 0, "revenue": 0.0},
@@ -508,6 +525,19 @@ async def build_dashboard_overview(
                 rb["leads"] += int(rr.get("leads") or 0)
         except Exception as e:
             errors.append({"project_id": project.project_id, "error": f"{type(e).__name__}: {e}"})
+
+        # Для уникальных регионов из capi_leads (которых не было в Meta) учитываем созданные лиды
+        for l in proj_leads:
+            raw_reg = str(l.get("region") or "").strip()
+            if not raw_reg:
+                continue
+            rname = normalize_region_name(raw_reg)
+            if rname not in meta_regions:
+                rb = region_map.setdefault(
+                    rname,
+                    {"region": rname, "spend": 0.0, "impressions": 0, "clicks": 0, "leads": 0, "purchases": 0, "revenue": 0.0},
+                )
+                rb["leads"] += 1
 
         # Продажи и выручка по дате оплаты (closed_at) и нормализованным регионам
         p_qualified = sum(1 for l in proj_leads if l.get("stage") in ("qualified", "won"))
@@ -622,7 +652,9 @@ async def build_dashboard_overview(
             "roi_pct": roi_pct,
             "romi_pct": romi_pct,
         },
-        "funnel_stages": _build_four_stage_funnel(all_created_leads, total_spend, total_meta_leads),
+        "funnel_stages": _build_four_stage_funnel(
+            all_created_leads, total_spend, total_meta_leads, won_override=total_purchases
+        ),
         "by_region": by_region,
         "by_account": by_account,
         "daily": daily,
@@ -652,7 +684,7 @@ async def build_creatives_analytics(
     since_iso, until_iso = since.isoformat(), until.isoformat()
     now_mono = monotonic_time.monotonic()
     for project in projects:
-        proj_rows = _leads_in_range(storage, project.project_id, since, until, settings.tz)
+        proj_rows = _leads_for_dashboard(storage, project.project_id, since, until, settings.tz)
         proj_leads = [
             l for l in proj_rows
             if (cd := _lead_created_date(l, settings.tz)) is not None and since_iso <= cd <= until_iso
@@ -750,7 +782,9 @@ async def build_creatives_analytics(
                     "roi_pct": roi_pct,
                     "romi_pct": romi_pct,
                     "currency": DISPLAY_CURRENCY,
-                    "funnel": _build_four_stage_funnel(ad_leads, spend, leads_cnt),
+                    "funnel": _build_four_stage_funnel(
+                        ad_leads, spend, leads_cnt, won_override=purchases_cnt
+                    ),
                 })
         except Exception as e:
             errors.append({"project_id": project.project_id, "error": f"{type(e).__name__}: {e}"})

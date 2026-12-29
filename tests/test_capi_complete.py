@@ -10,7 +10,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import capi, capi_dashboard, fx, main, webhooks
+from app import ads_report, capi, capi_dashboard, fx, main, webhooks
 from app.config import Project, Settings
 from app.storage import Storage
 
@@ -412,3 +412,254 @@ def test_cached_creative_previews(tmp_path):
     })
     previews = st.get_cached_creative_previews("p_main")
     assert previews == {"ad_prev_1": "https://cdn.example/img1.jpg"}
+
+
+def test_ads_report_stays_cohort_and_dashboard_funnel_matches(tmp_path):
+    async def run():
+        settings = _make_settings(tmp_path, fx_rates_kzt="USD=500")
+        st = Storage(settings.state_db_path)
+        today = datetime.now(settings.tz).date()
+        old_created = (datetime.now(timezone.utc) - timedelta(days=20)).isoformat(timespec="seconds")
+
+        # Старый лид, оплаченный сегодня
+        old = st.upsert_capi_lead(
+            project_id="p_main",
+            external_id="cohort_old_1",
+            source="whatsapp",
+            crm_mode="manual",
+            lead_name="Старый лид",
+            phone="+77019990001",
+            region="Тараз",
+            ad_id="ad_1",
+            stage="new",
+            value=0.0,
+            created_at=old_created,
+        )
+        st.update_capi_lead_stage(old["id"], stage="won", value=120000.0)
+
+        # Свежий лид в уникальном регионе (НЕ won), должен попасть в by_region с leads >= 1
+        st.upsert_capi_lead(
+            project_id="p_main",
+            external_id="new_reg_lead_1",
+            source="whatsapp",
+            crm_mode="manual",
+            lead_name="Новый лид",
+            phone="+77019990002",
+            region="Костанай",
+            ad_id="ad_1",
+            stage="in_progress",
+            value=0.0,
+        )
+
+        async def graph(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "/act_111?" in url:
+                return httpx.Response(200, json={"currency": "USD"})
+            if "breakdowns=region" in url:
+                return httpx.Response(200, json={
+                    "data": [{
+                        "region": "Алматы",
+                        "spend": "100",
+                        "impressions": "500",
+                        "clicks": "25",
+                        "actions": [{"action_type": "lead", "value": "2"}],
+                    }]
+                })
+            if "/insights" in url:
+                return httpx.Response(200, json={
+                    "data": [{
+                        "date_start": today.isoformat(),
+                        "spend": "100",
+                        "impressions": "500",
+                        "clicks": "25",
+                        "actions": [{"action_type": "lead", "value": "2"}],
+                    }]
+                })
+            return httpx.Response(200, json={"data": []})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(graph)) as http:
+            dash = await capi_dashboard.build_dashboard_overview(
+                settings, st, http,
+                project_id="p_main",
+                date_from=today - timedelta(days=3),
+                date_to=today,
+            )
+            ads = await ads_report.build_ads_report(
+                settings, st, http,
+                project_id="p_main",
+                date_from=today - timedelta(days=3),
+                date_to=today,
+                refresh=True,
+            )
+
+        # На дашборде воронка «Продажа» совпадает с totals.purchases
+        won_stage = next(s for s in dash["funnel_stages"] if s["key"] == "won")
+        assert dash["totals"]["purchases"] == 1
+        assert won_stage["count"] == dash["totals"]["purchases"]
+
+        # Уникальный регион не-won лида присутствует с leads=1
+        regions = {r["region"]: r for r in dash["by_region"]}
+        assert regions["Костанай"]["leads"] == 1
+        assert regions["Костанай"]["purchases"] == 0
+
+        # В ads_report когорта не включает старый лид, оплаченный сегодня
+        assert ads["totals"]["purchases"] == 0
+        assert ads["totals"]["revenue"] == 0
+
+    asyncio.run(run())
+
+
+def test_closed_at_backfill_and_webhook_timestamp_preserved(tmp_path, monkeypatch):
+    import sqlite3
+
+    db_path = tmp_path / "bf.db"
+    st = Storage(str(db_path))
+    old_ts = "2026-12-01T10:00:00+00:00"
+    st.upsert_capi_lead(
+        project_id="p_a",
+        external_id="whatsapp:old_won",
+        source="whatsapp",
+        crm_mode="crm",
+        lead_name="Старый клиент",
+        phone="+77012223344",
+        stage="won",
+        value=50000.0,
+        created_at=old_ts,
+    )
+    # Имитируем старую БД, где у won-лида closed_at был NULL
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute(
+            "UPDATE capi_leads SET closed_at=NULL, updated_at=? WHERE external_id=?",
+            (old_ts, "whatsapp:old_won"),
+        )
+        conn.commit()
+
+    # Повторная инициализация Storage должна идемпотентно заполнить closed_at из updated_at/created_at
+    st2 = Storage(str(db_path))
+    row = st2.find_capi_lead_by_external("p_a", "whatsapp:old_won")
+    assert row["closed_at"] == old_ts
+
+    # Даже если closed_at очистить вручную и прислать новое сообщение, дата НЕ должна прыгнуть в «сегодня»
+    with sqlite3.connect(str(db_path)) as conn:
+        conn.execute("UPDATE capi_leads SET closed_at=NULL WHERE external_id=?", ("whatsapp:old_won",))
+        conn.commit()
+    updated = st2.upsert_capi_lead(
+        project_id="p_a",
+        external_id="whatsapp:old_won",
+        source="whatsapp",
+        stage="new",
+    )
+    assert updated["closed_at"] == old_ts
+
+    # Вебхук purchase сохраняет closed_at из event.timestamp
+    projects = tmp_path / "projects.json"
+    projects.write_text(json.dumps([
+        {"project_id": "p_a", "name": "A", "workspace_id": "ws_a", "meta_pixel_id": "1", "features": {"capi": True}},
+    ]))
+    monkeypatch.setenv("PROJECTS_FILE", str(projects))
+    monkeypatch.setenv("STATE_DB_PATH", str(db_path))
+    monkeypatch.setenv("API_TOKEN", "k")
+    monkeypatch.setenv("SCHEDULER_ENABLED", "false")
+    monkeypatch.setenv("MOCK_MODE", "true")
+
+    sale_ts = "2026-12-26T09:15:00+00:00"
+    with TestClient(main.app) as client:
+        r = client.post(
+            "/webhooks/wa-ig/p_a",
+            headers={"x-api-key": "k"},
+            json={
+                "event_id": "ev_sale_ts_1",
+                "source": "whatsapp",
+                "event_type": "purchase",
+                "platform_user_id": "ts_client",
+                "phone": "+77015550099",
+                "value": 75000,
+                "currency": "KZT",
+                "timestamp": sale_ts,
+            },
+        )
+        assert r.status_code == 200, r.text
+        lead = main.app.state.runtime.storage.find_capi_lead_by_external("p_a", "whatsapp:ts_client")
+        assert lead["closed_at"] == sale_ts
+
+
+def test_run_capi_sync_workspace_isolation(tmp_path, monkeypatch):
+    projects = tmp_path / "projects.json"
+    projects.write_text(json.dumps([
+        {"project_id": "p_a", "name": "A", "workspace_id": "ws_a", "meta_pixel_id": "1", "features": {"capi": True}},
+        {"project_id": "p_b", "name": "B", "workspace_id": "ws_b", "meta_pixel_id": "2", "features": {"capi": True}},
+    ]))
+    monkeypatch.setenv("PROJECTS_FILE", str(projects))
+    monkeypatch.setenv("STATE_DB_PATH", str(tmp_path / "sync_iso.db"))
+    monkeypatch.setenv("API_TOKEN", "k")
+    monkeypatch.setenv("SCHEDULER_ENABLED", "false")
+    monkeypatch.setenv("MOCK_MODE", "true")
+
+    with TestClient(main.app) as client:
+        r_bad = client.post("/run/capi-sync?project_id=p_a&workspace_id=ws_b", headers={"x-api-key": "k"})
+        assert r_bad.status_code == 404
+
+        r_ok = client.post("/run/capi-sync?project_id=p_a&workspace_id=ws_a", headers={"x-api-key": "k"})
+        assert r_ok.status_code == 200, r_ok.text
+
+
+def test_sync_capi_enriches_ctwa_before_event_name(tmp_path):
+    async def run():
+        settings = _make_settings(tmp_path, capi_whatsapp_qualified_event="LeadSubmitted")
+        st = Storage(settings.state_db_path)
+
+        # Ранний лид из WhatsApp с ctwa_clid и phone_hash
+        st.record_attribution_event(
+            event_id="wa:first_msg",
+            project_id="p_main",
+            source="whatsapp",
+            external_id="whatsapp:77001112299",
+            phone_hash="ph_match_99",
+            raw_payload={
+                "event_type": "inbound_message",
+                "ctwa_clid": "ctwa_from_wa",
+                "page_id": "page_wa_99",
+            },
+        )
+        # CRM qualified_lead БЕЗ ctwa_clid — должен сматчиться по телефону и стать LeadSubmitted
+        st.record_attribution_event(
+            event_id="crm:qual_99",
+            project_id="p_main",
+            source="crm",
+            external_id="amocrm:99",
+            phone_hash="ph_match_99",
+            raw_payload={
+                "event_type": "qualified_lead",
+                "event_name": "Lead",
+                "phone": "+77001112299",
+                "value": 0.0,
+                "currency": "KZT",
+            },
+        )
+
+        # Номер телефона должен совпадать по хэшу (hash_phone) для match_conversion_to_lead
+        from app.attribution import hash_phone
+        real_hash = hash_phone("+77001112299")
+        st.update_attribution_phone_hash("p_main", "whatsapp:77001112299", real_hash)
+        st._exec(
+            "UPDATE attribution_events SET phone_hash=? WHERE event_id IN ('wa:first_msg', 'crm:qual_99')",
+            (real_hash,),
+        )
+
+        sent_events: list[dict] = []
+
+        async def graph(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content)
+            sent_events.extend(body["data"])
+            return httpx.Response(200, json={"events_received": 1})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(graph)) as http:
+            await capi.sync_capi(settings, st, http, project_id="p_main")
+
+        assert len(sent_events) == 1
+        assert sent_events[0]["event_name"] == "LeadSubmitted"
+        assert sent_events[0]["action_source"] == "business_messaging"
+        assert sent_events[0]["user_data"]["ctwa_clid"] == "ctwa_from_wa"
+        assert sent_events[0]["user_data"]["page_id"] == "page_wa_99"
+
+    asyncio.run(run())
