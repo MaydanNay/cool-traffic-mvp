@@ -69,14 +69,18 @@ def build_capi_payload(
     messaging_channel: str | None = None,
     lead_event_source: str | None = None,
     test_event_code: str | None = None,
+    waba_id: str | None = None,
 ) -> dict[str, Any]:
     """Собирает и валидирует payload события для Meta Graph API /{dataset_or_pixel_id}/events."""
-    if event_name not in ("Lead", "LeadSubmitted", "Purchase"):
+    if event_name not in ("Lead", "LeadSubmitted", "QualifiedLead", "Purchase"):
         raise ValueError(f"Неподдерживаемый event_name для CAPI: {event_name}")
     if not event_id:
         raise ValueError("event_id обязателен для дедупликации Meta CAPI")
 
     action_source = ACTION_SOURCE_BY_ORIGIN.get(source, "other")
+    # В переписке Meta не знает события «Lead»
+    if action_source == "business_messaging" and event_name == "Lead":
+        event_name = "LeadSubmitted"
     user_data: dict[str, Any] = {}
     if phone_hash:
         user_data["ph"] = [phone_hash]
@@ -94,8 +98,12 @@ def build_capi_payload(
         raise ValueError(
             "user_data пуст: нужен хотя бы phone_hash, email_hash, fbc, fbp, ctwa_clid или lead_id"
         )
-    if page_id and action_source == "business_messaging":
-        user_data["page_id"] = str(page_id).strip()
+    if action_source == "business_messaging":
+        # WhatsApp опознаётся по ID аккаунта WhatsApp Business, а не по странице
+        if waba_id and source == "whatsapp":
+            user_data["whatsapp_business_account_id"] = str(waba_id).strip()
+        elif page_id and source != "whatsapp":
+            user_data["page_id"] = str(page_id).strip()
 
     custom_data: dict[str, Any] = {
         "currency": (currency or "KZT").upper(),
@@ -154,6 +162,8 @@ async def send_capi_event(
 
     cur = (currency or project.currency or "KZT").upper()
     action_source = ACTION_SOURCE_BY_ORIGIN.get(source, "other")
+    if action_source == "business_messaging" and event_name == "Lead":
+        event_name = "LeadSubmitted"  # в журнале то же название, что уходит в Meta
     effective_page_id = (page_id or project.meta_page_id) if action_source == "business_messaging" else None
     payload = build_capi_payload(
         event_id=event_id,
@@ -171,6 +181,7 @@ async def send_capi_event(
         lead_id=lead_id,
         messaging_channel=messaging_channel,
         test_event_code=project.capi_test_event_code,
+        waba_id=project.meta_waba_id,
     )
 
     if settings.mock_mode:
@@ -199,8 +210,12 @@ async def send_capi_event(
 
     target_id = project.capi_target_id
     token = project.capi_token(settings)
+    err = ""
     if not target_id or not token:
         err = "Не задан meta_dataset_id/meta_pixel_id или capi_access_token/META_ACCESS_TOKEN"
+    elif source == "whatsapp" and not project.meta_waba_id:
+        err = "Не задан meta_waba_id (ID аккаунта WhatsApp Business): без него Meta не примет событие"
+    if err:
         storage.upsert_delivery(
             event_id=event_id,
             project_id=project.project_id,
@@ -273,6 +288,7 @@ async def check_capi_permissions(
         "dataset_id_set": bool(project.meta_dataset_id),
         "pixel_id_set": bool(project.meta_pixel_id),
         "page_id_set": bool(project.meta_page_id),
+        "waba_id_set": bool(project.meta_waba_id),
     }
     if settings.mock_mode or settings.dry_run:
         return {
@@ -408,14 +424,14 @@ async def sync_capi(
                 event_name = raw["event_name"]
                 if (
                     raw_event_type == "qualified_lead"
-                    and effective_source == "whatsapp"
+                    and effective_source in ("whatsapp", "instagram")
                     and event_name == "Lead"
                 ):
                     event_name = project.whatsapp_qualified_event(settings)
             elif raw_event_type == "purchase":
                 event_name = "Purchase"
             elif raw_event_type == "qualified_lead":
-                if effective_source == "whatsapp":
+                if effective_source in ("whatsapp", "instagram"):
                     event_name = project.whatsapp_qualified_event(settings)
                 else:
                     event_name = "Lead"

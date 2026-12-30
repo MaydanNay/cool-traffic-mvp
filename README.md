@@ -358,12 +358,15 @@ SCHEDULER_ENABLED=true
   - project_id: dental_msk
     # ...
     meta_pixel_id: "123456789012345"
+    meta_waba_id: "123456789012345"          # ID аккаунта WhatsApp Business: без него события WhatsApp не отправляются
     capi_access_token: ${CAPI_TOKEN_DENTAL}   # опционально (иначе META_ACCESS_TOKEN)
     capi_test_event_code: "TEST12345"        # код из Meta Events Manager → Test Events
     features:
       attribution: true
       capi: true
 ```
+
+Квалифицированный лид из переписки уходит как `LeadSubmitted`. Другое название задаёт `CAPI_WHATSAPP_QUALIFIED_EVENT=QualifiedLead` или поле проекта `capi_whatsapp_qualified_event`.
 
 ### Проверка через `test_event_code` в Meta Events Manager
 
@@ -375,7 +378,7 @@ SCHEDULER_ENABLED=true
    curl -X POST "http://localhost:8000/run/capi-sync?project_id=dental_msk"
    curl "http://localhost:8000/attribution/summary?project_id=dental_msk"
    ```
-5. В режиме `MOCK_MODE=false` и `DRY_RUN=false` события `Lead` / `Purchase` с хэшированным `user_data` (SHA-256) появятся во вкладке **Test Events** в течение нескольких секунд.
+5. В режиме `MOCK_MODE=false` и `DRY_RUN=false` события `Lead` (сайт, CRM) / `LeadSubmitted` (переписка) / `Purchase` с хэшированным `user_data` (SHA-256) появятся во вкладке **Test Events** в течение нескольких секунд.
 
 ### Мост атрибуции из `agent-web` (`POST /webhooks/wa-ig/{project_id}`)
 

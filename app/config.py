@@ -89,19 +89,22 @@ class Settings(BaseModel):
     telegram_admin_chat_id: str | None = None
 
     # ---- Meta CAPI
-    capi_whatsapp_qualified_event: Literal["Lead", "LeadSubmitted"] = "Lead"
+    capi_whatsapp_qualified_event: Literal["LeadSubmitted", "QualifiedLead"] = "LeadSubmitted"
 
     @property
     def tz(self) -> ZoneInfo:
         return ZoneInfo(self.timezone)
 
 
+def _messaging_event(raw: str) -> Literal["LeadSubmitted", "QualifiedLead"]:
+    """Название квал. лида для событий переписки. «Lead» Meta здесь не принимает,
+    поэтому старое значение из настроек превращается в LeadSubmitted."""
+    return "QualifiedLead" if str(raw).strip() == "QualifiedLead" else "LeadSubmitted"
+
+
 def load_settings() -> Settings:
     temperature_raw = _env_str("LLM_TEMPERATURE", "0.2")
-    wa_qual_raw = _env_str("CAPI_WHATSAPP_QUALIFIED_EVENT", "Lead")
-    wa_qual: Literal["Lead", "LeadSubmitted"] = (
-        "LeadSubmitted" if wa_qual_raw == "LeadSubmitted" else "Lead"
-    )
+    wa_qual = _messaging_event(_env_str("CAPI_WHATSAPP_QUALIFIED_EVENT", "LeadSubmitted"))
     return Settings(
         mock_mode=_env_bool("MOCK_MODE", False),
         dry_run=_env_bool("DRY_RUN", False),
@@ -227,7 +230,8 @@ class Project(BaseModel):
     meta_dataset_id: str | None = None
     capi_access_token: str | None = None
     capi_test_event_code: str | None = None
-    capi_whatsapp_qualified_event: Literal["Lead", "LeadSubmitted"] | None = None
+    capi_whatsapp_qualified_event: Literal["LeadSubmitted", "QualifiedLead"] | None = None
+    meta_waba_id: str | None = None  # ID аккаунта WhatsApp Business: обязателен для событий WhatsApp
     gross_margin_pct: float | None = Field(default=None, gt=0, le=100)
     attribution_enabled: bool = False
     capi_enabled: bool = False
@@ -246,10 +250,15 @@ class Project(BaseModel):
         v = str(v).strip()
         return v[4:] if v.startswith("act_") else v
 
-    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", "meta_pixel_id", "meta_dataset_id", mode="before")
+    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", "meta_pixel_id", "meta_dataset_id", "meta_waba_id", mode="before")
     @classmethod
     def _to_str(cls, v: Any) -> Any:
         return None if v is None else str(v)
+
+    @field_validator("capi_whatsapp_qualified_event", mode="before")
+    @classmethod
+    def _qualified_event(cls, v: Any) -> Any:
+        return _messaging_event(v) if v else None
 
     @field_validator("features", "alert_rules", mode="before")
     @classmethod
@@ -275,7 +284,7 @@ class Project(BaseModel):
     def capi_target_id(self) -> str | None:
         return self.meta_dataset_id or self.meta_pixel_id
 
-    def whatsapp_qualified_event(self, settings: Settings) -> Literal["Lead", "LeadSubmitted"]:
+    def whatsapp_qualified_event(self, settings: Settings) -> Literal["LeadSubmitted", "QualifiedLead"]:
         return self.capi_whatsapp_qualified_event or settings.capi_whatsapp_qualified_event
 
     @property

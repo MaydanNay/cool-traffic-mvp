@@ -22,7 +22,7 @@ LEAD = {"source": "whatsapp", "platform_user_id": "7701", "phone": "+77010001122
 def env(tmp_path, monkeypatch):
     projects = tmp_path / "projects.json"
     projects.write_text(json.dumps([
-        {"project_id": "p", "name": "P", "meta_ad_account_id": "1", "meta_pixel_id": "9", "features": {"capi": True}}
+        {"project_id": "p", "name": "P", "meta_ad_account_id": "1", "meta_pixel_id": "9", "meta_waba_id": "77", "features": {"capi": True}}
     ]))
     for key, value in {
         "PROJECTS_FILE": str(projects), "STATE_DB_PATH": str(tmp_path / "s.db"), "META_ACCESS_TOKEN": "x",
@@ -122,7 +122,7 @@ def test_client_is_one_lead_in_meta_once_qualified(env):
     post("qualified_lead", "deal:2:stage:qualified")  # вторая сделка того же клиента
     sync()
     sync()
-    assert [s[:2] for s in sent] == [("Lead", "capi:p:lead:1:qualified")]
+    assert [s[:2] for s in sent] == [("LeadSubmitted", "capi:p:lead:1:qualified")]
 
     post("inbound_message", "x1", platform_user_id="7702", phone="+77010003344", ad_id=None)
     post("inbound_message", "x2", platform_user_id="7702", phone="+77010003344", ad_id="a2")
@@ -139,7 +139,7 @@ def test_failed_lead_is_retried_once(env):
     meta["status"] = 200
     sync()
     sync()
-    assert [s[:2] for s in sent] == [("Lead", "capi:p:lead:1:qualified")]
+    assert [s[:2] for s in sent] == [("LeadSubmitted", "capi:p:lead:1:qualified")]
 
 
 def _in_background(fn, *args, **kw):
