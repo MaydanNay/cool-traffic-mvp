@@ -52,3 +52,37 @@ def test_qualified_lead_from_direct_without_phone(tmp_path, external_id, account
         assert event["user_data"] == {"ig_sid": IGSID, "instagram_business_account_id": "1784"}
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("source", ["whatsapp", "instagram"])
+def test_lead_without_chat_id_goes_as_crm_event(tmp_path, source):
+    async def run():
+        settings = Settings(state_db_path=str(tmp_path / "s.db"), meta_access_token="t", mock_mode=False, dry_run=False)
+        st = Storage(settings.state_db_path)
+        sent = []
+
+        async def graph(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content)["data"][0])
+            return httpx.Response(200, json={})
+
+        project = Project(project_id="p", name="P", meta_dataset_id="ds", capi_enabled=True)
+        lead = st.upsert_capi_lead(project_id="p", external_id=f"{source}:77010000000", source=source, phone_hash="h")
+        async with httpx.AsyncClient(transport=httpx.MockTransport(graph)) as http:
+            res = await dispatch_lead_capi_conversion(settings, st, http, project, lead, "qualified")
+
+        assert res["status"] == "sent"
+        assert (sent[0]["event_name"], sent[0]["action_source"]) == ("Lead", "system_generated")
+        assert sent[0]["user_data"] == {"ph": ["h"]}
+        assert "messaging_channel" not in sent[0]
+
+    asyncio.run(run())
+
+
+def test_repeat_click_on_same_instagram_ad_reopens_window(tmp_path):
+    st = Storage(str(tmp_path / "s.db"))
+    lead = dict(project_id="p", external_id=f"instagram:{IGSID}", source="instagram", ad_id="ad")
+    st.upsert_capi_lead(**lead, created_at="2026-01-01T00:00:00+00:00")
+
+    again = st.upsert_capi_lead(**lead, ad_click_at="2026-03-01T00:00:00+00:00")
+
+    assert again["attributed_at"] == "2026-03-01T00:00:00+00:00"
