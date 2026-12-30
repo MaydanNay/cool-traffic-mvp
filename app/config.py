@@ -232,6 +232,8 @@ class Project(BaseModel):
     capi_test_event_code: str | None = None
     capi_whatsapp_qualified_event: Literal["LeadSubmitted", "QualifiedLead"] | None = None
     meta_waba_id: str | None = None  # ID аккаунта WhatsApp Business: обязателен для событий WhatsApp
+    meta_ig_account_id: str | None = None  # ID бизнес-аккаунта Instagram: обязателен для событий из директа
+    meta_ig_dataset_id: str | None = None  # датасет Instagram, если он отличается от общего
     gross_margin_pct: float | None = Field(default=None, gt=0, le=100)
     attribution_enabled: bool = False
     capi_enabled: bool = False
@@ -250,7 +252,8 @@ class Project(BaseModel):
         v = str(v).strip()
         return v[4:] if v.startswith("act_") else v
 
-    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", "meta_pixel_id", "meta_dataset_id", "meta_waba_id", mode="before")
+    @field_validator("telegram_chat_id", "crm_company_id", "meta_page_id", "meta_pixel_id", "meta_dataset_id", "meta_waba_id",
+                     "meta_ig_account_id", "meta_ig_dataset_id", mode="before")
     @classmethod
     def _to_str(cls, v: Any) -> Any:
         return None if v is None else str(v)

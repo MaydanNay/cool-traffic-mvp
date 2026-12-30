@@ -359,6 +359,8 @@ SCHEDULER_ENABLED=true
     # ...
     meta_pixel_id: "123456789012345"
     meta_waba_id: "123456789012345"          # ID аккаунта WhatsApp Business: без него события WhatsApp не отправляются
+    meta_ig_account_id: "17841400000000000"   # ID бизнес-аккаунта Instagram, для событий из директа
+    # meta_ig_dataset_id: "..."              # если у Instagram отдельный датасет
     capi_access_token: ${CAPI_TOKEN_DENTAL}   # опционально (иначе META_ACCESS_TOKEN)
     capi_test_event_code: "TEST12345"        # код из Meta Events Manager → Test Events
     features:
@@ -367,6 +369,8 @@ SCHEDULER_ENABLED=true
 ```
 
 Квалифицированный лид из переписки уходит как `LeadSubmitted`. Другое название задаёт `CAPI_WHATSAPP_QUALIFIED_EVENT=QualifiedLead` или поле проекта `capi_whatsapp_qualified_event`.
+
+События из директа Instagram уходят с ID пользователя (IGSID) и ID бизнес-аккаунта; токену нужно право `instagram_manage_events`. Переписка Instagram через Wazzup такого ID не даёт, такие события в Meta не отправляются.
 
 ### Проверка через `test_event_code` в Meta Events Manager
 
