@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from app.attribution import hash_phone
-from app.capi import is_already_delivered, send_capi_event
+from app.capi import ig_sid_from_external_id, is_already_delivered, send_capi_event
 from app.collectors.meta import get_meta_client
 from app.config import Project, Settings, select_projects_for_workspace
 from app.fx import rate_to_kzt
@@ -281,7 +281,8 @@ async def dispatch_lead_capi_conversion(
         if ext_val.startswith("meta:"):
             effective_meta_lead_id = ext_val.split(":", 1)[1].strip() or None
 
-    if not phone_hash and not ctwa_clid and not effective_meta_lead_id:
+    ig_sid = ig_sid_from_external_id(lead.get("external_id")) if effective_source == "instagram" else None
+    if not phone_hash and not ctwa_clid and not effective_meta_lead_id and not ig_sid:
         err = "Недостаточно данных для Meta CAPI (нужен телефон, ctwa_clid или lead_id)"
         storage.upsert_delivery(
             event_id=event_id,
@@ -325,6 +326,7 @@ async def dispatch_lead_capi_conversion(
         page_id=(page_id or project.meta_page_id) if effective_source in ("whatsapp", "instagram") else None,
         lead_id=effective_meta_lead_id if effective_source in ("crm", "meta_leadgen") else None,
         messaging_channel=effective_source if effective_source in ("whatsapp", "instagram") else None,
+        ig_sid=ig_sid,
     )
     st = str(res.get("status") or "failed")
     err_msg = res.get("error")

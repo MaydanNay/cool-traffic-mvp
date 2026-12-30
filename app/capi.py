@@ -25,6 +25,15 @@ ACTION_SOURCE_BY_ORIGIN = {
 }
 
 
+def ig_sid_from_external_id(external_id: str | None) -> str | None:
+    """ID пользователя в директе Instagram (IGSID) из номера заявки «instagram:<id>».
+    Через Wazzup вместо него приходит имя пользователя: для Meta оно не годится."""
+    channel, _, user_id = str(external_id or "").partition(":")
+    if channel == "instagram" and user_id.isdigit() and len(user_id) >= 14:
+        return user_id
+    return None
+
+
 def is_already_delivered(status: str | None, settings: Settings) -> bool:
     """Считает событие уже доставленным только для текущего режима работы.
 
@@ -70,6 +79,8 @@ def build_capi_payload(
     lead_event_source: str | None = None,
     test_event_code: str | None = None,
     waba_id: str | None = None,
+    ig_sid: str | None = None,
+    ig_account_id: str | None = None,
 ) -> dict[str, Any]:
     """Собирает и валидирует payload события для Meta Graph API /{dataset_or_pixel_id}/events."""
     if event_name not in ("Lead", "LeadSubmitted", "QualifiedLead", "Purchase"):
@@ -94,14 +105,18 @@ def build_capi_payload(
         user_data["ctwa_clid"] = ctwa_clid
     if lead_id and action_source == "system_generated":
         user_data["lead_id"] = str(lead_id).strip()
+    if ig_sid and source == "instagram":
+        user_data["ig_sid"] = str(ig_sid).strip()
     if not user_data:
         raise ValueError(
-            "user_data пуст: нужен хотя бы phone_hash, email_hash, fbc, fbp, ctwa_clid или lead_id"
+            "user_data пуст: нужен хотя бы phone_hash, email_hash, fbc, fbp, ctwa_clid, ig_sid или lead_id"
         )
     if action_source == "business_messaging":
         # WhatsApp опознаётся по ID аккаунта WhatsApp Business, а не по странице
         if waba_id and source == "whatsapp":
             user_data["whatsapp_business_account_id"] = str(waba_id).strip()
+        elif source == "instagram" and ig_account_id:
+            user_data["instagram_business_account_id"] = str(ig_account_id).strip()
         elif page_id and source != "whatsapp":
             user_data["page_id"] = str(page_id).strip()
 
@@ -152,6 +167,7 @@ async def send_capi_event(
     page_id: str | None = None,
     lead_id: str | None = None,
     messaging_channel: str | None = None,
+    ig_sid: str | None = None,
     max_attempts: int = 3,
     backoff_base: float = 0.5,
 ) -> dict[str, Any]:
@@ -182,6 +198,8 @@ async def send_capi_event(
         messaging_channel=messaging_channel,
         test_event_code=project.capi_test_event_code,
         waba_id=project.meta_waba_id,
+        ig_sid=ig_sid,
+        ig_account_id=project.meta_ig_account_id,
     )
 
     if settings.mock_mode:
@@ -208,13 +226,17 @@ async def send_capi_event(
         )
         return {"event_id": event_id, "status": "dry_run", "payload": payload}
 
-    target_id = project.capi_target_id
+    target_id = (source == "instagram" and project.meta_ig_dataset_id) or project.capi_target_id
     token = project.capi_token(settings)
     err = ""
     if not target_id or not token:
         err = "Не задан meta_dataset_id/meta_pixel_id или capi_access_token/META_ACCESS_TOKEN"
     elif source == "whatsapp" and not project.meta_waba_id:
         err = "Не задан meta_waba_id (ID аккаунта WhatsApp Business): без него Meta не примет событие"
+    elif source == "instagram" and not project.meta_ig_account_id:
+        err = "Не задан meta_ig_account_id (ID бизнес-аккаунта Instagram): без него Meta не примет событие"
+    elif source == "instagram" and not ig_sid:
+        err = "Нет ID пользователя Instagram (переписка не из директа Meta): Meta не примет событие"
     if err:
         storage.upsert_delivery(
             event_id=event_id,
@@ -289,6 +311,7 @@ async def check_capi_permissions(
         "pixel_id_set": bool(project.meta_pixel_id),
         "page_id_set": bool(project.meta_page_id),
         "waba_id_set": bool(project.meta_waba_id),
+        "ig_account_id_set": bool(project.meta_ig_account_id),
     }
     if settings.mock_mode or settings.dry_run:
         return {
@@ -486,6 +509,7 @@ async def sync_capi(
                     page_id=page_id or project.meta_page_id,
                     lead_id=meta_lead_id,
                     messaging_channel=messaging_channel,
+                    ig_sid=ig_sid_from_external_id(lead["external_id"] if lead else ev.get("external_id")),
                 )
                 st = res["status"]
                 if is_already_delivered(st, settings):
