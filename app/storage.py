@@ -695,6 +695,8 @@ class Storage:
             and (
                 (ctwa_clid and ctwa_clid != existing.get("ctwa_clid"))
                 or (ad_id and ad_id != existing.get("ad_id"))
+                # В директе Instagram метки клика нет: сама метка объявления означает новый переход
+                or (ad_id and source == "instagram" and not ctwa_clid)
             )
             and ad_click_at > (existing.get("attributed_at") or existing.get("created_at") or "")
         )

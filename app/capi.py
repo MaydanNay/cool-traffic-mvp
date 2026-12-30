@@ -177,6 +177,13 @@ async def send_capi_event(
         return {"event_id": event_id, "status": "duplicate", "attempts": existing.get("attempts", 0)}
 
     cur = (currency or project.currency or "KZT").upper()
+    # Событие переписки Meta принимает только с меткой самой переписки. Если её нет (заявка добавлена
+    # вручную, пришла из Wazzup или другого канала), отправляем как событие CRM по телефону или почте.
+    no_chat_id = (source == "whatsapp" and not ctwa_clid) or (source == "instagram" and not ig_sid)
+    if no_chat_id and (phone_hash or email_hash or lead_id):
+        source, messaging_channel = "crm", None
+        if event_name in ("LeadSubmitted", "QualifiedLead"):
+            event_name = "Lead"
     action_source = ACTION_SOURCE_BY_ORIGIN.get(source, "other")
     if action_source == "business_messaging" and event_name == "Lead":
         event_name = "LeadSubmitted"  # в журнале то же название, что уходит в Meta

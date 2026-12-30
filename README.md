@@ -370,7 +370,9 @@ SCHEDULER_ENABLED=true
 
 Квалифицированный лид из переписки уходит как `LeadSubmitted`. Другое название задаёт `CAPI_WHATSAPP_QUALIFIED_EVENT=QualifiedLead` или поле проекта `capi_whatsapp_qualified_event`.
 
-События из директа Instagram уходят с ID пользователя (IGSID) и ID бизнес-аккаунта; токену нужно право `instagram_manage_events`. Переписка Instagram через Wazzup такого ID не даёт, такие события в Meta не отправляются.
+События из директа Instagram уходят с ID пользователя (IGSID) и ID бизнес-аккаунта; токену нужно право `instagram_manage_events`. Переписка Instagram через Wazzup такого ID не даёт.
+
+Если метки переписки нет (нет `ctwa_clid` у WhatsApp или ID у Instagram), но есть телефон, событие уходит как событие CRM (`action_source: system_generated`).
 
 ### Проверка через `test_event_code` в Meta Events Manager
 
