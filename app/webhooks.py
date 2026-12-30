@@ -662,6 +662,12 @@ async def receive_wa_ig_event(project_id: str, event: WaIgEventIn, request: Requ
             else None
         ),
         created_at=existing_lead["created_at"] if existing_lead else created_at.astimezone(timezone.utc).isoformat(timespec="seconds"),
+        # Переход по рекламе виден только из самой переписки и форм, не из событий CRM
+        ad_click_at=(
+            created_at.astimezone(timezone.utc).isoformat(timespec="seconds")
+            if event.source != "crm" and event.event_type in ("inbound_message", "lead_captured")
+            else None
+        ),
     )
 
     # Продажа без суммы (0) должна заменить прежнюю сумму, а upsert нули пропускает

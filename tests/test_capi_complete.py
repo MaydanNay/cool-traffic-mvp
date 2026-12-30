@@ -27,6 +27,7 @@ def _make_settings(tmp_path, **overrides) -> Settings:
                 "meta_pixel_id": "999",
                 "meta_dataset_id": "ds_777",
                 "meta_page_id": "page_123",
+                "meta_waba_id": "waba_123",
                 "gross_margin_pct": 40,
                 "features": {"capi": True},
             },
@@ -62,12 +63,14 @@ def test_build_capi_payload_page_id_lead_submitted_and_lead_id():
         phone_hash="abc123",
         ctwa_clid="ctwa_xyz",
         page_id="page_42",
+        waba_id="waba_42",
     )
     payload = wrapped["data"][0]
     assert payload["event_name"] == "LeadSubmitted"
     assert payload["action_source"] == "business_messaging"
     assert payload["messaging_channel"] == "whatsapp"
-    assert payload["user_data"]["page_id"] == "page_42"
+    assert payload["user_data"]["whatsapp_business_account_id"] == "waba_42"
+    assert "page_id" not in payload["user_data"]
     assert payload["user_data"]["ctwa_clid"] == "ctwa_xyz"
 
     # Одного page_id недостаточно без идентификатора пользователя
@@ -111,10 +114,13 @@ def test_project_dataset_id_and_whatsapp_qualified_event(tmp_path):
         project_id="p2",
         name="Test2",
         meta_pixel_id="pix_2",
-        capi_whatsapp_qualified_event="Lead",
+        capi_whatsapp_qualified_event="QualifiedLead",
     )
     assert proj_override.capi_target_id == "pix_2"
-    assert proj_override.whatsapp_qualified_event(settings) == "Lead"
+    assert proj_override.whatsapp_qualified_event(settings) == "QualifiedLead"
+    # Старая настройка «Lead» не должна уходить в Meta
+    old = Project(project_id="p3", name="Old", capi_whatsapp_qualified_event="Lead")
+    assert old.whatsapp_qualified_event(settings) == "LeadSubmitted"
 
 
 def test_check_capi_permissions_no_token_leak(tmp_path):
@@ -192,7 +198,7 @@ def test_sync_capi_crm_qualified_priority(tmp_path):
         assert len(sent_events) == 1
         assert sent_events[0]["event_name"] == "LeadSubmitted"
         assert sent_events[0]["action_source"] == "business_messaging"
-        assert sent_events[0]["user_data"]["page_id"] == "page_123"
+        assert sent_events[0]["user_data"]["whatsapp_business_account_id"] == "waba_123"
 
     asyncio.run(run())
 
@@ -660,6 +666,6 @@ def test_sync_capi_enriches_ctwa_before_event_name(tmp_path):
         assert sent_events[0]["event_name"] == "LeadSubmitted"
         assert sent_events[0]["action_source"] == "business_messaging"
         assert sent_events[0]["user_data"]["ctwa_clid"] == "ctwa_from_wa"
-        assert sent_events[0]["user_data"]["page_id"] == "page_wa_99"
+        assert sent_events[0]["user_data"]["whatsapp_business_account_id"] == "waba_123"
 
     asyncio.run(run())

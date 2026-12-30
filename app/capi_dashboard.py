@@ -230,7 +230,7 @@ async def dispatch_lead_capi_conversion(
 
     if target_stage == "won":
         event_name = "Purchase"
-    elif effective_source == "whatsapp":
+    elif effective_source in ("whatsapp", "instagram"):
         event_name = project.whatsapp_qualified_event(settings)
     else:
         event_name = "Lead"
@@ -247,7 +247,7 @@ async def dispatch_lead_capi_conversion(
         return {"status": "disabled", "event_id": event_id}
 
     now_dt = (event_time or datetime.now(timezone.utc)).astimezone(timezone.utc)
-    if not is_within_attribution_window(lead.get("created_at"), now_dt):
+    if not is_within_attribution_window(lead.get("attributed_at") or lead.get("created_at"), now_dt):
         err = f"Превышено {ATTRIBUTION_WINDOW_DAYS}-дневное окно атрибуции"
         storage.update_capi_lead_stage(
             lead_id,
@@ -862,7 +862,7 @@ def list_analytics_leads(
             **r,
             "project_name": proj_names.get(r["project_id"], r["project_id"]),
             "stage_label": STAGE_LABELS.get(r.get("stage") or "new", r.get("stage") or "new"),
-            "within_attribution_window": is_within_attribution_window(r.get("created_at"), now),
+            "within_attribution_window": is_within_attribution_window(r.get("attributed_at") or r.get("created_at"), now),
         })
     return {
         "currency": DISPLAY_CURRENCY,
@@ -893,16 +893,18 @@ def build_capi_monitor(
     ensure_mock_leads_seeded(settings, storage, projects)
     allowed_ids = [p.project_id for p in projects]
 
-    rows = storage.list_deliveries_filtered(
-        project_id=project_id,
-        project_ids=None if project_id else (allowed_ids if workspace_id else None),
-        date_from=date_from,
-        date_to=date_to,
-        tz=settings.tz,
-        status=status,
-        limit=limit,
-    )
+    filters: dict[str, Any] = {
+        "project_id": project_id,
+        "project_ids": None if project_id else (allowed_ids if workspace_id else None),
+        "date_from": date_from,
+        "date_to": date_to,
+        "tz": settings.tz,
+        "status": status,
+    }
+    # Список на экране ограничен, а счётчики считаются по всему журналу
+    rows = storage.list_deliveries_filtered(**filters, limit=limit)
 
+    total = 0
     qualified_sent = 0
     purchases_sent = 0
     sent_count = 0
@@ -911,30 +913,32 @@ def build_capi_monitor(
     dry_run_count = 0
     reasons: Counter[str] = Counter()
 
-    for r in rows:
+    for r in storage.delivery_stats(**filters):
+        cnt = int(r.get("cnt") or 0)
         st = r.get("status") or ""
         ev_name = r.get("event_name") or ""
-        if ev_name in ("Lead", "LeadSubmitted"):
-            qualified_sent += 1
+        total += cnt
+        if ev_name in ("Lead", "LeadSubmitted", "QualifiedLead"):
+            qualified_sent += cnt
         elif ev_name == "Purchase":
-            purchases_sent += 1
+            purchases_sent += cnt
 
         if st == "sent":
-            sent_count += 1
+            sent_count += cnt
         elif st == "mock":
-            mock_count += 1
+            mock_count += cnt
         elif st == "dry_run":
-            dry_run_count += 1
+            dry_run_count += cnt
         elif st == "failed":
-            error_count += 1
+            error_count += cnt
             reason = (r.get("last_error") or "Неизвестная ошибка").strip()
-            reasons[reason[:180]] += 1
+            reasons[reason[:180]] += cnt
 
     return {
         "currency": DISPLAY_CURRENCY,
         "currency_symbol": "₸",
         "summary": {
-            "total": len(rows),
+            "total": total,
             "qualified_sent": qualified_sent,
             "purchases_sent": purchases_sent,
             "sent_count": sent_count,

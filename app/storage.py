@@ -215,6 +215,8 @@ class Storage:
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(capi_leads)").fetchall()}
             if "closed_at" not in cols:
                 conn.execute("ALTER TABLE capi_leads ADD COLUMN closed_at TEXT")
+            if "attributed_at" not in cols:
+                conn.execute("ALTER TABLE capi_leads ADD COLUMN attributed_at TEXT")
             # Идемпотентный бэкфилл: старые оплаченные сделки получают дату последнего изменения/создания
             conn.execute(
                 "UPDATE capi_leads SET closed_at = COALESCE(updated_at, created_at) "
@@ -520,18 +522,16 @@ class Storage:
             rows = self._query("SELECT * FROM conversion_deliveries ORDER BY id ASC")
         return [dict(r) for r in rows]
 
-    def list_deliveries_filtered(
-        self,
-        *,
-        project_id: str | None = None,
-        project_ids: list[str] | None = None,
-        date_from: str | None = None,
-        date_to: str | None = None,
-        tz: tzinfo = timezone.utc,
-        status: str | None = None,
-        limit: int = 200,
-    ) -> list[dict]:
-        """Возвращает журнал доставок Meta CAPI с фильтрами по проекту, датам и статусу."""
+    @staticmethod
+    def _deliveries_where(
+        project_id: str | None,
+        project_ids: list[str] | None,
+        date_from: str | None,
+        date_to: str | None,
+        tz: tzinfo,
+        status: str | None,
+    ) -> tuple[str | None, list[Any]]:
+        """Условие выборки журнала. None вместо условия: у рабочего пространства нет проектов."""
         clauses: list[str] = []
         params: list[Any] = []
         if project_id:
@@ -539,7 +539,7 @@ class Storage:
             params.append(project_id)
         elif project_ids is not None:
             if not project_ids:
-                return []
+                return None, []
             placeholders = ",".join("?" for _ in project_ids)
             clauses.append(f"project_id IN ({placeholders})")
             params.extend(project_ids)
@@ -554,7 +554,44 @@ class Storage:
             else:
                 clauses.append("status=?")
                 params.append(status)
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        return (f"WHERE {' AND '.join(clauses)}" if clauses else ""), params
+
+    def delivery_stats(
+        self,
+        *,
+        project_id: str | None = None,
+        project_ids: list[str] | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        tz: tzinfo = timezone.utc,
+        status: str | None = None,
+    ) -> list[dict]:
+        """Число событий по всему журналу, сгруппированное по названию, статусу и причине ошибки."""
+        where, params = self._deliveries_where(project_id, project_ids, date_from, date_to, tz, status)
+        if where is None:
+            return []
+        rows = self._query(
+            f"SELECT event_name, status, last_error, COUNT(*) AS cnt FROM conversion_deliveries {where} "
+            "GROUP BY event_name, status, last_error",
+            tuple(params),
+        )
+        return [dict(r) for r in rows]
+
+    def list_deliveries_filtered(
+        self,
+        *,
+        project_id: str | None = None,
+        project_ids: list[str] | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        tz: tzinfo = timezone.utc,
+        status: str | None = None,
+        limit: int = 200,
+    ) -> list[dict]:
+        """Возвращает журнал доставок Meta CAPI с фильтрами по проекту, датам и статусу."""
+        where, params = self._deliveries_where(project_id, project_ids, date_from, date_to, tz, status)
+        if where is None:
+            return []
         params.append(max(1, min(int(limit), 500)))
         rows = self._query(
             f"SELECT * FROM conversion_deliveries {where} ORDER BY updated_at DESC, id DESC LIMIT ?",
@@ -608,6 +645,7 @@ class Storage:
         capi_error: str | None = None,
         closed_at: str | None = None,
         created_at: str | None = None,
+        ad_click_at: str | None = None,
     ) -> dict:
         """Идемпотентно создаёт или обновляет заявку в единой базе capi_leads,
         не затирая уже известные ad_id / ctwa_clid / qualified_event_id / purchase_event_id."""
@@ -650,6 +688,23 @@ class Storage:
                 ),
             )
             return self.find_capi_lead_by_external(project_id, external_id)  # type: ignore[return-value]
+
+        # Новый переход по рекламе заново открывает окно атрибуции. Дата заявки остаётся прежней.
+        new_click = bool(
+            ad_click_at
+            and (
+                (ctwa_clid and ctwa_clid != existing.get("ctwa_clid"))
+                or (ad_id and ad_id != existing.get("ad_id"))
+            )
+            and ad_click_at > (existing.get("attributed_at") or existing.get("created_at") or "")
+        )
+        # CRM хранит метку первой сделки: она не должна затирать метку из переписки
+        if source == "crm":
+            ad_id = None if existing.get("ad_id") else ad_id
+            ad_name = None if existing.get("ad_name") else ad_name
+            campaign_id = None if existing.get("campaign_id") else campaign_id
+            campaign_name = None if existing.get("campaign_name") else campaign_name
+            ctwa_clid = None if existing.get("ctwa_clid") else ctwa_clid
 
         stage_rank = {"lost": 0, "new": 1, "in_progress": 2, "qualified": 3, "won": 4}
         cur_stage = existing.get("stage") or "new"
@@ -723,6 +778,14 @@ class Storage:
                 existing["id"],
             ),
         )
+        if new_click:
+            self._exec(
+                """UPDATE capi_leads SET attributed_at = ?,
+                    capi_error = CASE WHEN capi_status = 'out_of_window' THEN NULL ELSE capi_error END,
+                    capi_status = CASE WHEN capi_status = 'out_of_window' THEN 'not_sent' ELSE capi_status END
+                   WHERE id = ?""",
+                (ad_click_at, existing["id"]),
+            )
         return self.get_capi_lead(existing["id"])  # type: ignore[return-value]
 
     def update_capi_lead_stage(

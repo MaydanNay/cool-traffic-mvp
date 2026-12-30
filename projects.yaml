@@ -28,6 +28,7 @@ projects:
     webhook_secret: ${WEBHOOK_SECRET_DENTAL}       # ?secret=… или заголовок X-Webhook-Secret
     meta_verify_token: ${META_VERIFY_TOKEN_DENTAL} # Verify Token из настроек вебхука Meta
     meta_page_id: "102030405060708"                # для общего вебхука /webhooks/meta
+    # meta_waba_id: "123456789012345"              # ID аккаунта WhatsApp Business, нужен для событий WhatsApp
     # meta_page_access_token: ${META_PAGE_TOKEN_DENTAL}  # если META_ACCESS_TOKEN не видит лиды страницы
     alert_rules:
       max_cpl: 1000          # CPL выше — алерт (в валюте кабинета)

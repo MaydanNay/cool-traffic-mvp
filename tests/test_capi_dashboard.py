@@ -89,7 +89,7 @@ def test_wa_ig_accepts_qualified_and_purchase_with_dedup(tmp_path, monkeypatch):
         m_data = mon.json()
         lead_events = [d for d in m_data["deliveries"] if f":lead:{lead_id}:" in d["event_id"]]
         assert len(lead_events) == 2
-        assert {e["event_name"] for e in lead_events} == {"Lead", "Purchase"}
+        assert {e["event_name"] for e in lead_events} == {"LeadSubmitted", "Purchase"}
 
 
 def test_seven_day_attribution_window_enforced(tmp_path):
