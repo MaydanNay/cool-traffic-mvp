@@ -1,0 +1,114 @@
+name: cool-traffic
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "5"
+
+services:
+  db:
+    image: postgres:16-alpine
+    logging: *logging
+    environment:
+      POSTGRES_USER: agents
+      POSTGRES_DB: agents
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в stack.env}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ct_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U agents -d agents"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    restart: unless-stopped
+
+  bootstrap:
+    image: cool-traffic-web:local
+    build:
+      context: ./platform
+      dockerfile: agent-web/Dockerfile
+    logging: *logging
+    working_dir: /app/agent-web
+    environment:
+      CLIENT_BOOTSTRAP_ALLOW_MIGRATE: "1"
+      DATABASE_URL: postgresql://agents:${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в stack.env}@db:5432/agents?schema=public
+      CLIENT_PRODUCTS: ads,analytics
+      CLIENT_MODULES: ads_control,capi_analytics,cool_traffic_bridge,capi_sync
+      COOL_TRAFFIC_PROJECT_ID: ${COOL_TRAFFIC_PROJECT_ID:-default}
+    command: ["node", "/app/deploy/client/scripts/bootstrap-client.mjs"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  cool-traffic:
+    build: .
+    logging: *logging
+    env_file:
+      - path: ./stack.env
+        required: false
+    environment:
+      MOCK_MODE: ${MOCK_MODE:-false}
+      DRY_RUN: ${DRY_RUN:-false}
+      API_TOKEN: ${COOL_TRAFFIC_API_KEY:-}
+      STATE_DB_PATH: /app/data/state.db
+      MOCK_DATA_DIR: /app/data/mock
+      PROJECTS_FILE: /app/projects.yaml
+    volumes:
+      - ct_data:/app/data
+      - ./projects.yaml:/app/projects.yaml:ro
+      - ./secrets:/app/secrets:ro
+    restart: unless-stopped
+
+  agent-web:
+    image: cool-traffic-web:local
+    logging: *logging
+    env_file:
+      - path: ./stack.env
+        required: false
+    environment:
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3003"
+      DATABASE_URL: postgresql://agents:${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в stack.env}@db:5432/agents?schema=public
+      COOL_TRAFFIC_URL: http://cool-traffic:8000
+      COOL_TRAFFIC_ENABLED: "true"
+      CLIENT_BRAND_NAME: ${CLIENT_BRAND_NAME:-Cool Traffic}
+      CLIENT_BRAND_COLOR: ${CLIENT_BRAND_COLOR:-blue}
+      CLIENT_BRAND_LOGO: ${CLIENT_BRAND_LOGO:-}
+      CLIENT_PRODUCTS: ads,analytics
+      CLIENT_MODULES: ads_control,capi_analytics,cool_traffic_bridge,capi_sync
+    depends_on:
+      db:
+        condition: service_healthy
+      bootstrap:
+        condition: service_completed_successfully
+      cool-traffic:
+        condition: service_healthy
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2-alpine
+    logging: *logging
+    ports:
+      - "${CADDY_HTTP_PORT:-80}:80"
+      - "${CADDY_HTTPS_PORT:-443}:443"
+      - "${CADDY_HTTPS_PORT:-443}:443/udp"
+    environment:
+      CLIENT_DOMAIN: ${CLIENT_DOMAIN:?Задайте CLIENT_DOMAIN в stack.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - agent-web
+      - cool-traffic
+    restart: unless-stopped
+
+volumes:
+  ct_pg_data:
+  ct_data:
+  caddy_data:
+  caddy_config:

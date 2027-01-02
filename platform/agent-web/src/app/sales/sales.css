@@ -1,0 +1,125 @@
+/* Отдел продаж (/sales). Палитра и основа в catalog.css и ads.css, здесь только экран диалогов и меню. */
+.msales {
+  --tg-chat: var(--canvas);
+  --tg-user-bubble: #3b3029;
+  --tg-user-bubble-text: #f7ede5;
+  --tg-danger-bg: rgb(var(--danger-rgb) / 0.12);
+  --tg-warn: var(--accent);
+  --tg-ok: #a9d6b0;
+  --font-sans: var(--font-medeo), system-ui, -apple-system, "Segoe UI", sans-serif;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Слой base: классы rounded-* из разметки остаются сильнее */
+@layer base {
+  .msales :where(button, input, textarea, select) { border-radius: 10px; }
+  .msales :where(.border):not(button, input, textarea, select) { border-radius: 12px; }
+  .msales :where(a) { border-radius: 8px; }
+  .msales :where(input[type="checkbox"]) { accent-color: var(--accent); }
+}
+.msales .text-\[10px\], .msales .text-\[11px\] { font-size: var(--text-xs); }
+/* Каталог задаёт перенос строк, и обрезка в одну строку (truncate) перестаёт работать */
+.msales :is(p, h1, h2, h3) { text-wrap: revert-layer; }
+.msales :is(.divide-y.border, [role="dialog"]) { overflow: hidden; }
+.msales .uppercase { letter-spacing: 0; text-transform: none; }
+.msales ::placeholder { color: var(--text-3); }
+.msales :is(button, a) { cursor: pointer; }
+.msales button:disabled { cursor: not-allowed; }
+.msales :focus-visible { outline-offset: -2px; }
+.msales :is(.overflow-y-auto, .overflow-x-auto, .overflow-auto, textarea, pre) { scrollbar-color: rgb(var(--tint) / 0.2) transparent; }
+
+/* Общие компоненты с цветами для светлого фона */
+.msales :is(.text-red-500, .text-red-600, .text-red-700) { color: var(--danger); }
+.msales .text-amber-700 { color: var(--accent); }
+.msales :is(.text-emerald-600, .text-emerald-700) { color: var(--tg-ok); }
+.msales .bg-red-50 { border-color: rgb(var(--danger-rgb) / 0.35); background: var(--danger-solid); }
+
+/* ---------- Меню ---------- */
+.msales .app-side { border-color: var(--line); background: var(--canvas); }
+.msales .app-side.w-56 { width: 15rem; }
+.msales .app-side :is(.border-b, .border-t) { border-color: var(--line); }
+.msales .app-nav { gap: 2px; }
+.msales .app-nav__item { min-height: 42px; border-radius: 10px; font-size: 14px; color: var(--text-2); }
+.msales .app-nav__item[aria-current="page"] { background: rgb(var(--tint) / 0.09); color: var(--text-1); }
+.msales .app-nav__item[aria-current="page"] svg { color: var(--accent); }
+.msales .app-nav-m { gap: 2px; border-color: var(--line); background: var(--panel); scrollbar-width: none; }
+.msales .app-nav-m > * { min-height: 40px; display: inline-flex; align-items: center; padding: 0 13px; border: 0; border-radius: 9px; background: none; font-size: 14px; color: var(--text-2); }
+.msales .app-nav-m > [aria-current="page"] { background: rgb(var(--tint) / 0.09); color: var(--text-1); }
+@media (hover: hover) { .msales .app-nav__item:hover { background: rgb(var(--tint) / 0.05); color: var(--text-1); } }
+
+/* ---------- Список диалогов ---------- */
+.msales-list { width: 360px; flex-shrink: 0; border-right: 1px solid var(--line); background: var(--panel); }
+.msales-list__top { display: flex; align-items: center; gap: 6px; padding: 12px; }
+.msales-tool__wrap { position: relative; flex-shrink: 0; }
+.msales-tool { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border: 1px solid transparent; border-radius: 10px; background: var(--field); color: var(--text-2); transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease; }
+.msales-tool:disabled { opacity: 0.5; }
+.msales-tool[data-active="true"] { border-color: rgb(var(--accent-rgb) / 0.45); background: var(--accent-soft); color: var(--accent); }
+@media (hover: hover) {
+  .msales-tool:not(:disabled):hover { background: rgb(var(--tint) / 0.1); color: var(--text-1); }
+  .msales-tool[data-active="true"]:not(:disabled):hover { background: var(--accent-soft); color: var(--accent); }
+}
+.msales-tool__menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; min-width: 230px; }
+.msales-menu__label { padding: 6px 11px 4px; font-size: 11.5px; font-weight: 500; color: var(--text-3); }
+.msales-menu__sep { height: 1px; margin: 5px 6px; background: var(--line); }
+.msales-menu button { gap: 8px; }
+.msales-menu button.is-danger { color: var(--danger); }
+.msales-menu button.is-danger:hover { background: var(--tg-danger-bg); }
+.msales-list__notice { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 12px 10px; padding: 8px 10px; border-radius: 10px; background: rgba(169, 214, 176, 0.12); font-size: 12.5px; color: var(--tg-ok); }
+.msales-list__notice.is-error { background: var(--tg-danger-bg); color: var(--danger); }
+.msales-list__notice button { flex-shrink: 0; padding: 0 4px; font-size: 16px; line-height: 1; color: inherit; opacity: 0.75; }
+.msales-list__notice button:hover { opacity: 1; }
+.msales-list__filters { display: grid; gap: 8px; padding: 0 12px 12px; }
+.msales-field { min-width: 0; width: 100%; min-height: 42px; padding: 0 13px; border: 1px solid transparent; background: var(--field); font-size: 14px; color: var(--text-1); outline: none; }
+.msales-field:focus { border-color: var(--accent); }
+.msales-items { padding: 0 8px 8px; }
+.msales-item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 12px; width: 100%; padding: 11px 10px; border-radius: 12px; text-align: left; transition: background-color 150ms ease; }
+.msales-item[aria-current="true"] { background: rgb(var(--tint) / 0.09); }
+.msales-item[aria-current="true"] :is(time, .msales-item__meta) { color: var(--text-2); }
+@media (hover: hover) { .msales-item:not([aria-current="true"]):hover { background: rgb(var(--tint) / 0.04); } }
+.msales-item__name { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.msales-item__name strong { min-width: 0; overflow: hidden; font-size: 14.5px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.msales-item time { flex-shrink: 0; font-size: 12.5px; color: var(--text-3); }
+.msales-item__meta { display: flex; flex-wrap: wrap; gap: 0 8px; font-size: 13px; color: var(--text-3); }
+.msales-item__meta .is-warn { color: var(--accent); }
+.msales .msales-item__text { overflow: hidden; margin-top: 2px; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+
+/* ---------- Переписка ---------- */
+.msales-chat { background-color: var(--canvas); background-image: radial-gradient(rgb(var(--tint) / 0.055) 1px, transparent 1px); background-size: 20px 20px; }
+.msales-chat__head { border-bottom: 1px solid var(--line); background: var(--panel); padding: 12px 20px; }
+.msales-chat__head h2 { font-size: 16px; line-height: 1.3; }
+.msales-back { display: none; flex-shrink: 0; width: 40px; height: 40px; margin-left: -8px; align-items: center; justify-content: center; color: var(--text-2); }
+.msales-thread { padding: 20px; }
+.msales-msg { min-width: 0; max-width: 100%; overflow: hidden; padding: 10px 14px; border-radius: 16px; font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msales-msg--client { border-bottom-left-radius: 5px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); color: var(--text-1); }
+.msales-msg--ai { border-bottom-right-radius: 5px; background: var(--tg-user-bubble); color: var(--tg-user-bubble-text); }
+.msales-msg--operator { border-bottom-right-radius: 5px; background: var(--accent-fill); color: var(--accent-ink); }
+.msales-msg--operator ::selection { background: var(--accent-ink); color: var(--accent-fill); }
+.msales-msg--key { border: 1px dashed rgb(var(--accent-rgb) / 0.5); }
+.msales-msg--pinned { outline: 1px solid var(--accent); outline-offset: 2px; }
+.msales-msg__who { margin-bottom: 2px; font-size: 13px; font-weight: 550; }
+.msales-msg--ai .msales-msg__who { color: var(--accent); }
+.msales-msg :is(a, img, span.border) { border-radius: 8px; }
+.msales-foot { border-top: 1px solid var(--line); background: var(--panel); padding: 12px 20px; }
+.msales-foot .msales-field { min-height: 44px; }
+.msales-input { border: 1px solid transparent; border-radius: 12px; background: var(--field); }
+.msales-input:focus-within { border-color: var(--accent); }
+.msales-input input:focus-visible { outline: none; }
+.msales-menu { border: 1px solid var(--line-strong); border-radius: 12px; background: var(--field); padding: 5px; box-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.7); }
+.msales-menu button { min-height: 38px; border-radius: 8px; padding: 0 11px; display: flex; width: 100%; align-items: center; font-size: 14px; white-space: nowrap; color: var(--text-1); }
+.msales-menu button:hover { background: rgb(var(--tint) / 0.08); }
+.msales-menu button[aria-selected="true"] { background: var(--accent-soft); color: var(--accent); }
+
+@media (max-width: 1100px) { .msales-list { width: 300px; } }
+@media (max-width: 999px) {
+  /* На узком экране виден либо список, либо переписка */
+  .msales-list { width: 100%; border-right: 0; }
+  .msales-split[data-open="true"] .msales-list, .msales-split[data-open="false"] .msales-chat { display: none; }
+  .msales-back { display: flex; }
+}
+@media (max-width: 767px) {
+  .msales-chat__head, .msales-foot { padding-inline: 14px; }
+  .msales-thread { padding: 16px 14px; }
+  .msales .msales-field, .msales .msales-input input { font-size: 16px; }
+}

@@ -1,0 +1,17 @@
+/* Карточка заявки (/leads/[id]). Основа в catalog.css, ads.css, team.css и audit.css. */
+.mlead { max-width: 860px; }
+.mlead-back { justify-self: start; padding: 8px 0; font-size: 14px; color: var(--text-2); }
+.mlead-back:hover { color: var(--accent); }
+.mlead-head { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.mlead-head img { flex-shrink: 0; width: 60px; height: 60px; border-radius: 50%; object-fit: cover; background: var(--field); }
+.mlead-head > div { flex: 1 1 200px; min-width: 0; }
+.mlead-head h1 { font-size: 26px; line-height: 1.15; overflow-wrap: anywhere; }
+.mlead-head p { margin-top: 5px; font-size: 14px; color: var(--text-2); }
+.mlead-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 16px 24px; }
+.mlead-facts--wide { grid-template-columns: 1fr; gap: 14px; }
+.mlead-facts > div { min-width: 0; }
+.mlead-facts dt { font-size: 13px; color: var(--text-2); }
+.mlead-facts dd { margin-top: 2px; font-size: 15px; overflow-wrap: anywhere; }
+.mlead-facts a { color: var(--accent); }
+.mlead-facts a:hover { text-decoration: underline; }
+.maudit .mlead-notes { min-height: 180px; line-height: 1.55; }

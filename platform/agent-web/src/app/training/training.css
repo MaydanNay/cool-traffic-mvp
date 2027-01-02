@@ -1,0 +1,118 @@
+/* Лендинг корпоративного офлайн-обучения по Claude Code (/training). Основа в catalog.css. */
+.mtrain-audience {
+  display: grid;
+  gap: 14px;
+  margin-top: 28px;
+}
+@media (min-width: 640px) {
+  .mtrain-audience {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (min-width: 1000px) {
+  .mtrain-audience {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+.mtrain-program {
+  display: grid;
+  gap: 14px;
+  margin-top: 28px;
+}
+@media (min-width: 820px) {
+  .mtrain-program {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.mtrain-module {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 24px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.mtrain-module__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mtrain-module__num {
+  color: var(--accent);
+}
+.mtrain-time {
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.mtrain-module h3 {
+  font-size: 19px;
+  line-height: 1.25;
+}
+.mtrain-module p {
+  font-size: 14.5px;
+  color: var(--text-2);
+}
+
+.mtrain-outcomes {
+  display: grid;
+  gap: 12px;
+  margin-top: 26px;
+}
+@media (min-width: 640px) {
+  .mtrain-outcomes {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (min-width: 1000px) {
+  .mtrain-outcomes {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+.mtrain-outcome {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 14.5px;
+  line-height: 1.45;
+  color: var(--text-1);
+}
+.mtrain-outcome svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--accent);
+}
+
+.mtrain-packs {
+  display: grid;
+  gap: 14px;
+  margin-top: 30px;
+}
+@media (min-width: 860px) {
+  .mtrain-packs {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+.mtrain-price {
+  margin-top: 10px;
+  font-size: clamp(28px, 3vw, 36px);
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+.mcat-pack--featured .mtrain-price {
+  color: var(--accent-ink);
+}
+.mtrain-cta-banner {
+  margin-top: clamp(48px, 6vw, 72px);
+}

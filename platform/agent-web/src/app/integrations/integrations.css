@@ -1,0 +1,36 @@
+/* Интеграции. Палитра в catalog.css и ads.css, поля и подсказки в audit.css, карточки в team.css, шапка в hub.css. */
+.mint-main { padding-block: clamp(28px, 4vw, 44px) 64px; max-width: 1160px; }
+.mint-main:focus-visible { outline: none; }
+.mint-main h1 { font-size: clamp(26px, 3.2vw, 36px); line-height: 1.1; }
+.mint-body { display: grid; gap: 14px; margin-top: 26px; container-type: inline-size; }
+.mint-body > * { min-width: 0; }
+.mint-main .maudit-notes { top: 78px; margin-top: 20px; }
+.mint-card { display: grid; align-content: start; gap: 18px; }
+.mint-card > * { min-width: 0; }
+.mint-top { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; }
+.mint-top > div { flex: 1 1 220px; min-width: 0; }
+.mint-top p { margin-top: 3px; font-size: 14px; color: var(--text-2); }
+.mint-logo { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 44px; height: 44px; border-radius: 12px; background: var(--field); }
+.mint-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.mint-main code { font-family: var(--font-plex-mono), Menlo, monospace; font-size: 0.93em; color: var(--accent); overflow-wrap: anywhere; }
+.mint-url { font-family: var(--font-plex-mono), Menlo, monospace; text-overflow: ellipsis; }
+.mint-main textarea.mcat-input { min-height: 84px; line-height: 1.5; }
+.mint-channel { max-width: 340px; }
+.mint-grid { display: grid; gap: 14px; }
+.mint-grid > * { min-width: 0; }
+.mint-facts { display: grid; font-size: 14px; }
+.mint-facts > div { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); }
+.mint-facts dt { flex-shrink: 0; color: var(--text-2); }
+.mint-facts dd { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+.mint-small { display: flex; flex-direction: column; gap: 14px; }
+.mint-small .mcat-btn { align-self: flex-start; margin-top: auto; }
+.mint-dirty { font-size: 13.5px; color: var(--accent); }
+.mint-skeleton { display: grid; gap: 14px; }
+.mint-skeleton > * { height: 220px; border-radius: 16px; }
+@container (min-width: 720px) { .mint-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 599px) {
+  .mint-main .maudit-notes { top: 104px; }
+  .mint-line { flex-direction: column; }
+  .mint-line > .mcat-input { flex: none; }
+  .mint-actions .mcat-btn { width: 100%; }
+}
