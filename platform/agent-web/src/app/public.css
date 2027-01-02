@@ -1,0 +1,110 @@
+/* Страницы для клиентов наших клиентов: квиз и оценка визита. Светлые, в тех же тонах, что лист отчёта в ads/tool.css. */
+.mpub {
+  --ink: #232325;
+  --ink-2: #57565a;
+  --rule: #dcd8d3;
+  --soft: #f6f4f1;
+  --orange: #a34a12;
+  --orange-soft: #fdeee2;
+  --red: #a62b1c;
+  --pub-fill: #ffb886;
+  --pub-hover: #ffa869;
+  --pub-ink: #22150b;
+  --pub-bar: #f0a06a;
+  /* У body прокрутка выключена, поэтому страница листается сама */
+  display: flex; flex: 1; flex-direction: column; min-height: 0; padding: 24px 16px; overflow-y: auto; background: #efece8; font-family: var(--font-medeo), system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 16px; line-height: 1.5; color: var(--ink); color-scheme: light;
+}
+.mpub ::selection { background: var(--pub-fill); color: var(--pub-ink); }
+.mpub :focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+.mpub :is(h1, h2) { font-size: clamp(23px, 5.6vw, 29px); font-weight: 600; line-height: 1.2; letter-spacing: -0.025em; text-wrap: balance; }
+.mpub :is(h1, h2):focus { outline: none; }
+.mpub p { color: var(--ink-2); text-wrap: pretty; }
+.mpub :is(h1, h2, p, label, button, a) { overflow-wrap: anywhere; }
+.mpub-card { flex-shrink: 0; width: 100%; max-width: 620px; margin: auto; overflow: hidden; border-radius: 22px; background: #fff; box-shadow: 0 1px 2px rgba(35, 35, 37, 0.06), 0 18px 50px -22px rgba(35, 35, 37, 0.28); }
+.mpub-card--narrow { max-width: 480px; text-align: center; }
+.mpub-body { display: grid; gap: 22px; padding: clamp(22px, 6vw, 40px); }
+.mpub-body > * { min-width: 0; }
+.mpub-text { display: grid; gap: 10px; }
+.mpub-foot { flex-shrink: 0; margin-top: 16px; font-size: 13px; text-align: center; }
+.mpub .mpub-note { font-size: 13.5px; }
+
+.mpub-badge { justify-self: start; padding: 5px 12px; border-radius: 9px; background: var(--orange-soft); font-size: 14px; color: var(--orange); }
+.mpub-bonus { display: flex; gap: 12px; padding: 14px 16px; border-radius: 14px; background: var(--soft); font-size: 15px; }
+.mpub-bonus svg { flex-shrink: 0; margin-top: 2px; color: var(--orange); }
+.mpub-progress { height: 5px; background: var(--soft); }
+.mpub-progress i { display: block; height: 100%; background: var(--pub-bar); transition: width 250ms ease; }
+
+.mpub-btn { display: inline-flex; align-items: center; justify-content: center; gap: 9px; min-height: 52px; padding: 10px 22px; border-radius: 13px; background: var(--pub-fill); font-size: 16px; font-weight: 600; line-height: 1.3; text-align: center; color: var(--pub-ink); cursor: pointer; transition: background-color 150ms ease; }
+.mpub-btn:disabled { opacity: 0.6; cursor: progress; }
+.mpub-btn svg { flex-shrink: 0; }
+.mpub-btn--quiet { background: none; box-shadow: inset 0 0 0 1px var(--rule); font-weight: 500; color: var(--ink); }
+@media (hover: hover) { .mpub-btn:not(:disabled):hover { background: var(--pub-hover); } .mpub-btn--quiet:not(:disabled):hover { background: var(--soft); } }
+
+.mpub-options { display: grid; gap: 10px; }
+.mpub-option { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 56px; padding: 12px 16px; border-radius: 14px; background: var(--soft); box-shadow: inset 0 0 0 1px transparent; font-size: 16px; font-weight: 500; line-height: 1.35; text-align: left; cursor: pointer; transition: background-color 150ms ease; }
+.mpub-option > span { min-width: 0; }
+.mpub-option i { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: inset 0 0 0 1.5px #8d8983; }
+.mpub-option[aria-pressed="true"] { background: var(--orange-soft); box-shadow: inset 0 0 0 1.5px var(--orange); }
+.mpub-option[aria-pressed="true"] i { background: var(--orange); box-shadow: none; color: #fff; }
+@media (hover: hover) { .mpub-option:hover { background: var(--orange-soft); } }
+
+.mpub-field { display: grid; gap: 7px; text-align: left; }
+.mpub-field label { font-size: 14.5px; font-weight: 500; }
+.mpub-field :is(input, textarea) { width: 100%; min-height: 52px; padding: 13px 15px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #8d8983; font-size: 16px; color: var(--ink); outline: none; }
+.mpub-field textarea { min-height: 116px; resize: vertical; }
+.mpub-field ::placeholder { color: #75726e; }
+.mpub-field :is(input, textarea):focus { outline: none; box-shadow: inset 0 0 0 2px var(--orange); }
+.mpub .mpub-error { padding: 12px 14px; border-radius: 12px; background: #fcebe8; font-size: 15px; text-align: left; color: var(--red); }
+.mpub-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.mpub-actions .mpub-btn:last-child { flex: 1 1 160px; }
+
+.mpub-icon { display: flex; align-items: center; justify-content: center; justify-self: center; width: 58px; height: 58px; border-radius: 50%; background: var(--orange-soft); color: var(--orange); }
+.mpub-links { display: grid; gap: 10px; }
+.mpub-stars { display: flex; justify-content: center; gap: clamp(0px, 1.5vw, 8px); }
+.mpub-stars button { padding: 7px; border-radius: 12px; color: #8d8983; cursor: pointer; }
+.mpub-stars button:disabled { cursor: progress; }
+.mpub-stars svg { width: clamp(34px, 10vw, 42px); height: auto; stroke-width: 1.5; }
+.mpub-stars [data-on="true"] { color: #d9762f; }
+.mpub-stars [data-on="true"] svg { fill: var(--pub-fill); }
+@media (prefers-reduced-motion: reduce) { .mpub-progress i { transition: none; } }
+
+/* ---------- Документы: политика, соглашение, удаление данных ---------- */
+.mpub-card--doc { max-width: 780px; margin-block: 0 auto; }
+@media (min-width: 700px) { .mpub-card--doc { margin-block: 24px auto; } }
+.mpub-doc { gap: 28px; }
+.mpub-doc header { display: grid; gap: 8px; }
+.mpub-doc nav { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.mpub-doc nav a { padding: 9px 14px; border-radius: 10px; background: var(--soft); font-size: 14.5px; color: var(--ink); }
+.mpub-doc nav a[aria-current="page"] { background: var(--orange-soft); color: var(--orange); }
+@media (hover: hover) { .mpub-doc nav a:hover { background: var(--orange-soft); } }
+.mpub-doc article { display: grid; gap: 14px; }
+.mpub-doc article h2 { margin-top: 14px; font-size: 19px; line-height: 1.3; letter-spacing: -0.015em; }
+.mpub-doc article :is(p, li) { color: var(--ink); overflow-wrap: anywhere; }
+.mpub-doc article :is(ul, ol) { display: grid; gap: 8px; padding-left: 22px; }
+.mpub-doc ul { list-style: disc; }
+.mpub-doc ol { list-style: decimal; }
+.mpub-doc li::marker { color: var(--orange); }
+.mpub-doc strong { font-weight: 600; }
+.mpub-doc :is(article, footer) a { color: var(--orange); text-decoration: underline; text-underline-offset: 3px; }
+.mpub-doc footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 24px; padding-top: 22px; border-top: 1px solid var(--rule); font-size: 14.5px; }
+
+/* ---------- Анкета профиля клиента (/onboarding/[token]) ---------- */
+.mpub-card--wide { max-width: 760px; margin-block: 0 auto; }
+@media (min-width: 700px) { .mpub-card--wide { margin-block: 24px auto; } }
+.mpub-section { display: grid; gap: 14px; padding-top: 20px; border-top: 1px solid var(--rule); }
+.mpub-section:first-of-type { padding-top: 0; border-top: 0; }
+.mpub-section h2 { font-size: 19px; line-height: 1.3; letter-spacing: -0.015em; }
+.mpub-form-grid { display: grid; gap: 14px; }
+@media (min-width: 640px) { .mpub-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mpub-field--full { grid-column: 1 / -1; }
+.mpub-field select { width: 100%; min-height: 52px; padding: 12px 15px; border-radius: 12px; background: #fff; box-shadow: inset 0 0 0 1px #8d8983; font-size: 16px; color: var(--ink); outline: none; }
+.mpub-field select:focus { box-shadow: inset 0 0 0 2px var(--orange); }
+.mpub-hint { font-size: 13px; color: var(--ink-2); line-height: 1.4; }
+.mpub-success { padding: 14px 16px; border-radius: 12px; background: #e8f5ec; font-size: 15px; color: #195e33; }
+.mpub-info { padding: 14px 16px; border-radius: 12px; background: var(--soft); font-size: 14.5px; color: var(--ink-2); }
+.mpub-check-grid { display: grid; gap: 10px; }
+.mpub-check-card { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border-radius: 12px; background: var(--soft); box-shadow: inset 0 0 0 1px transparent; cursor: pointer; }
+.mpub-check-card[data-on="true"] { background: var(--orange-soft); box-shadow: inset 0 0 0 1.5px var(--orange); }
+.mpub-check-card input[type="checkbox"] { width: 18px; height: 18px; margin-top: 2px; flex-shrink: 0; accent-color: var(--orange); }
+.mpub-check-card strong { display: block; font-size: 15px; font-weight: 600; color: var(--ink); }
+.mpub-check-card span { display: block; margin-top: 2px; font-size: 13.5px; color: var(--ink-2); }

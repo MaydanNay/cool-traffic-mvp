@@ -1,4 +1,6 @@
 .env
+stack.env
+stack.env.example
 .git
 data
 secrets
@@ -7,3 +9,8 @@ tests
 __pycache__
 *.pyc
 .pytest_cache
+platform
+docker-compose.stack.yml
+Caddyfile
+deploy-stack.sh
+DEPLOY.md

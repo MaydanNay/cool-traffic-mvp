@@ -1,0 +1,103 @@
+/* Управление командой (/crm/digests). Палитра и основа в catalog.css и ads.css, здесь только своё. */
+.mteam { --tg-button: var(--accent-fill); --font-sans: var(--font-medeo), system-ui, -apple-system, "Segoe UI", sans-serif; }
+.mteam .mads-body { gap: 16px; margin-top: 20px; }
+.mteam :is(main, .mteam-dialog):focus-visible { outline: none; }
+.mteam .mads-notes { margin-top: 16px; }
+
+/* Левое меню на ПК (.mads-side в ads.css), на узком экране шапка с вкладками */
+.mteam-shell { display: flex; }
+.mteam-page { flex: 1; min-width: 0; container-type: inline-size; }
+@media (min-width: 1000px) {
+  .mteam-page .mcat-header, .mteam-page .mcat-tabs { display: none; }
+}
+
+.mteam-card { min-width: 0; padding: 22px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.mteam-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; }
+.mteam-head > div:first-child { flex: 1 1 260px; min-width: 0; }
+.mteam-card h2 { font-size: 17px; line-height: 1.3; }
+.mteam-sub { margin-top: 4px; max-width: 70ch; font-size: 13.5px; color: var(--text-2); }
+.mteam-empty { margin-top: 14px; font-size: 14px; color: var(--text-2); }
+.mteam-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mteam .mteam-actions .mcat-btn { min-height: 38px; padding-inline: 13px; font-size: 13px; }
+.mteam .mteam-danger { color: var(--danger); }
+.mteam .mteam-actions .mads-select { width: 200px; }
+.mteam .mteam-actions .mads-select > button { min-height: 38px; }
+.mteam-card .mads-select > button { border-color: var(--line); background: var(--field); font-weight: 400; }
+
+/* Цифры сводки */
+.mteam-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1px; margin-top: 18px; overflow: hidden; border-radius: 12px; background: var(--line); box-shadow: 0 0 0 1px var(--line); }
+.mteam-stats > div { min-width: 0; padding: 14px 16px; background: var(--card); }
+.mteam-stats dt { font-size: 13px; color: var(--text-2); }
+.mteam-stats dd { margin-top: 4px; font-size: 23px; font-weight: 600; line-height: 1.2; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mteam-stats .is-bad { color: var(--danger); }
+.mteam-facts { margin-top: 16px; font-size: 14px; line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; color: var(--text-2); }
+.mteam-table { margin: 20px -22px -22px; overflow-x: auto; border-top: 1px solid var(--line); scrollbar-width: thin; }
+.mteam-table table { width: 100%; min-width: 720px; border-collapse: collapse; font-size: 14px; }
+.mteam-table :is(th, td) { padding: 12px 10px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mteam-table :is(th, td):first-child { padding-left: 22px; text-align: left; white-space: normal; }
+.mteam-table :is(th, td):last-child { padding-right: 22px; }
+.mteam-table thead th { font-size: 13px; font-weight: 400; color: var(--text-3); }
+.mteam-table tbody :is(th, td) { border-top: 1px solid var(--line); color: var(--text-2); }
+.mteam-table tbody th { min-width: 160px; font-weight: 550; color: var(--text-1); }
+.mteam-table .is-bad { color: var(--danger); }
+
+/* Списки задач, участников, сигналов */
+.mteam-list { display: grid; margin-top: 16px; }
+.mteam-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 14px 0; border-top: 1px solid var(--line); }
+.mteam-row:last-child { padding-bottom: 0; }
+.mteam-row__main { flex: 1 1 260px; min-width: 0; }
+.mteam-row__title { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.mteam-row__title strong { min-width: 0; font-size: 15px; font-weight: 550; overflow-wrap: anywhere; }
+.mteam-row__title .is-done { text-decoration: line-through; color: var(--text-3); }
+.mteam-meta { margin-top: 3px; font-size: 13px; overflow-wrap: anywhere; color: var(--text-2); }
+.mteam-quote { margin-top: 5px; font-size: 14px; overflow-wrap: anywhere; }
+.mteam-tag { padding: 2px 9px; border-radius: 7px; background: rgb(var(--tint) / 0.08); font-size: 12.5px; white-space: nowrap; color: var(--text-2); }
+.mteam-tag--accent { background: var(--accent-soft); color: var(--accent); }
+.mteam-tag--bad { background: rgb(var(--danger-rgb) / 0.13); color: var(--danger); }
+.mteam-row.is-off :is(strong, .mteam-quote) { font-weight: 400; color: var(--text-2); }
+.mteam-row.is-off .mteam-meta { color: var(--text-3); }
+
+/* Формы */
+.mteam .mcat-input:focus-visible { outline: none; }
+.mteam-form { display: grid; align-items: end; gap: 14px; margin-top: 18px; }
+.mteam-form > * { min-width: 0; }
+.mteam-form .mcat-input { min-height: 42px; padding-block: 8px; font-size: 14px; color-scheme: inherit; }
+.mteam-form .mads-select > button { min-height: 42px; font-size: 14px; }
+.mteam-form .mcat-btn { min-height: 42px; }
+.mteam-form .mcat-label { margin-bottom: 6px; }
+.mteam-member { display: grid; align-items: end; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
+.mteam-member:last-child { padding-bottom: 0; }
+.mteam-member > div { min-width: 0; }
+.mteam-member__who { align-self: center; }
+.mteam-member .mcat-form-fields { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; }
+@container (min-width: 600px) {
+  .mteam-form--task, .mteam-form--member, .mteam-form--rule { grid-template-columns: 1fr 1fr; }
+  .mteam-form--poll { grid-template-columns: 130px 1fr; }
+  .mteam-member .mcat-form-fields { grid-template-columns: 1.3fr 1.1fr 0.8fr 0.8fr; }
+}
+@container (min-width: 920px) {
+  .mteam-form--task { grid-template-columns: 1fr 210px 190px auto; }
+  .mteam-form--task[data-admin="false"] { grid-template-columns: 1fr 210px auto; }
+  .mteam-form--member { grid-template-columns: 1fr 1fr 170px auto; }
+  .mteam-form--rule { grid-template-columns: 1fr 230px 132px 180px auto; }
+  .mteam-member { grid-template-columns: 220px 1fr auto; }
+}
+@media (max-width: 599px) {
+  .mteam-card { padding: 18px 16px; }
+  .mteam-table { margin: 18px -16px -18px; }
+  .mteam-table :is(th, td):first-child { padding-left: 16px; }
+  .mteam-form .mcat-input { font-size: 16px; }
+  .mteam .mads-title .mcat-btn { width: 100%; }
+  .mteam .mteam-head .mteam-actions:has(.mads-select) { width: 100%; }
+  .mteam .mteam-head .mads-select { flex: 1 1 140px; width: auto; }
+  .mteam .mteam-actions .mcat-btn { min-height: 42px; }
+}
+.mteam-check { display: inline-flex; align-items: center; gap: 9px; min-height: 38px; font-size: 14px; font-weight: 500; cursor: pointer; }
+.mteam-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+
+/* Окно сводки */
+.mteam-scrim { position: fixed; inset: 0; z-index: 50; display: flex; overflow-y: auto; padding: 16px; background: rgba(0, 0, 0, 0.6); }
+.mteam-dialog { width: 100%; max-width: 440px; margin: auto; padding: 24px; border-radius: 20px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong), 0 32px 80px -16px rgba(0, 0, 0, 0.7); }
+.mteam-dialog h2 { font-size: 19px; line-height: 1.25; }
+.mteam-dialog .mads-select > button { min-height: 44px; background: var(--field); font-size: 15px; font-weight: 400; }
+.mteam-dialog__foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 24px; }

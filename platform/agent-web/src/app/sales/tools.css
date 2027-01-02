@@ -1,0 +1,98 @@
+/* Инструменты продаж: КП, скрипты, песочница. Основа и лист отчёта в ads/tool.css, пузыри переписки в sales.css. */
+.mstool { --tg-user-bubble: #3b3029; --tg-user-bubble-text: #f7ede5; --tg-ok: #a9d6b0; }
+
+.mstool.mads .mcat-tabs { margin: 0; }
+.mstool.mads .mstool-subnav { margin-top: 18px; width: fit-content; max-width: 100%; padding: 3px; }
+.mstool .mstool-subnav .mcat-tab { display: inline-flex; align-items: center; min-height: 36px; text-decoration: none; }
+.mstool .mstool-subnav .mcat-tab[aria-current="page"] { background: var(--accent-fill); color: var(--accent-ink); }
+.mstool-jump { justify-self: start; }
+.mstool .mtool-main { scroll-margin-top: 24px; }
+@media (min-width: 1000px) { .mstool .mstool-jump { display: none; } }
+
+/* ---------- КП: выбор модулей ---------- */
+.mkp-picked { display: grid; gap: 8px; }
+.mkp-picked__item { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.mkp-picked__item > div { min-width: 0; }
+.mkp-picked__item strong { display: block; font-size: 13.5px; font-weight: 550; line-height: 1.35; overflow-wrap: anywhere; }
+.mkp-picked__item small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--text-2); }
+.mkp-picked__remove { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 28px; height: 28px; margin: -2px -4px -2px 0; border-radius: 8px; color: var(--text-2); cursor: pointer; }
+@media (hover: hover) { .mkp-picked__remove:hover { background: rgb(var(--tint) / 0.08); color: var(--text-1); } }
+.mkp-presets { display: grid; gap: 8px; margin-top: 8px; }
+.mkp-modal-groups { display: grid; gap: 18px; }
+.mkp-modal-group { display: grid; gap: 8px; min-width: 0; }
+.mkp-modal-group .mcat-label { margin-bottom: 0; }
+.mkp-modal-grid { display: grid; gap: 8px; }
+@media (min-width: 640px) { .mkp-modal-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mkp-option { display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 13.5px; line-height: 1.35; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+@media (hover: hover) { .mkp-option:hover { border-color: var(--line-strong); } }
+.mkp-option[data-on="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.mkp-option input { flex-shrink: 0; width: 17px; height: 17px; margin-top: 2px; accent-color: var(--accent); }
+.mkp-option > span { min-width: 0; overflow-wrap: anywhere; }
+.mkp-option strong { display: block; font-size: 13.5px; font-weight: 550; }
+.mkp-option small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--text-2); }
+.mkp-option:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ---------- КП: лист для клиента ---------- */
+.mkp-term strong { font-size: 25px; line-height: 1.15; }
+.mkp-facts { display: flex; flex-wrap: wrap; gap: 10px 28px; padding-block: 14px; border-block: 1px solid var(--rule); }
+.mkp-facts > div { min-width: 0; }
+.mkp-facts dt { font-size: 13px; color: var(--ink-2); }
+.mkp-facts dd { font-weight: 600; overflow-wrap: anywhere; }
+.mkp-items { display: grid; gap: 10px; margin-top: 10px; }
+.mkp-items > li { min-width: 0; padding: 14px 16px; border-radius: 12px; background: var(--soft); }
+.mkp-items > li > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; }
+.mkp-items b { font-size: 15px; }
+.mkp-items span { font-size: 13px; color: var(--orange); }
+.mkp-items p { margin-top: 4px; }
+.mkp-items ul { display: grid; gap: 3px; margin-top: 8px; font-size: 13.5px; color: var(--ink-2); }
+@media (min-width: 600px) { .mpaper .mkp-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.mkp-needs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 6px 20px; margin-top: 10px; }
+:is(.mkp-items ul, .mkp-needs) li { padding-left: 16px; }
+:is(.mkp-items ul, .mkp-needs) li::before { content: "–"; float: left; margin-left: -16px; color: var(--orange); }
+@media print {
+  .mstool-subnav, .mteam-scrim { display: none; }
+  .mkp-term strong { font-size: 21px; }
+  .mkp-facts { padding-block: 8px; }
+  .mkp-items { gap: 7px; }
+  .mkp-items > li { padding: 9px 12px; }
+  .mkp-items b { font-size: 13px; }
+  .mstool .mpaper { gap: 11px; }
+  .mstool .mpaper-ai { display: flex; gap: 14px; padding: 9px 12px; }
+  .mstool .mpaper-ai h3 { font-size: 13px; }
+  .mstool .mpaper-ai p { margin: 0; }
+  .mkp-needs { gap: 2px 20px; margin-top: 6px; }
+  .mkp-items ul { gap: 1px; margin-top: 4px; font-size: 11.5px; }
+}
+
+/* ---------- Скрипты ---------- */
+.mscript-roi { display: grid; grid-template-columns: 1fr 1fr; align-items: end; gap: 12px; }
+.mscript-roi > * { min-width: 0; }
+.mscript-sum { display: grid; gap: 2px; padding: 14px 16px; border-radius: 12px; background: var(--accent-soft); font-size: 13.5px; color: var(--text-1); }
+.mscript-sum strong { font-size: 25px; font-weight: 600; line-height: 1.2; letter-spacing: -0.03em; overflow-wrap: anywhere; color: var(--accent); }
+.mscript-find { display: flex; flex-wrap: wrap; gap: 10px; }
+.mscript-find .mcat-input { flex: 1 1 240px; width: auto; min-width: 0; background: var(--panel); }
+.mscript-find .mads-note, .mscript-head .mads-note { flex: 1 0 100%; }
+.mscript-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; }
+.mscript-head > div:first-child { flex: 1 1 240px; min-width: 0; }
+
+/* ---------- Песочница ---------- */
+.msand { display: grid; gap: 16px; margin-top: 24px; }
+.msand > * { min-width: 0; }
+@media (min-width: 1000px) { .msand { grid-template-columns: minmax(0, 1fr) 380px; align-items: start; gap: 20px; } }
+.msand summary { cursor: pointer; }
+.msand-chat { display: grid; gap: 16px; }
+.msand-chat > * { min-width: 0; }
+.msand-list { display: flex; flex-direction: column; gap: 10px; height: clamp(300px, 46vh, 460px); padding: 16px; overflow-y: auto; border-radius: 12px; background: var(--canvas); scrollbar-width: thin; }
+.msand-list .msales-msg { flex-shrink: 0; max-width: 88%; }
+.msand-list .msales-msg--ai { align-self: flex-end; border-radius: 16px 16px 5px 16px; }
+.msand-list .msales-msg--client { align-self: flex-start; }
+.msand-empty { max-width: 300px; margin: auto; font-size: 14px; text-align: center; color: var(--text-2); }
+.msand-mark { margin-top: 7px; font-size: 13px; color: var(--tg-ok); }
+.msand-mark svg { display: inline; vertical-align: -2px; }
+.msand-steps { display: grid; gap: 16px; margin-top: 18px; }
+.msand-steps li { display: flex; gap: 12px; }
+.msand-steps li > div { min-width: 0; overflow-wrap: anywhere; }
+.msand-steps i { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%; background: var(--field); font-size: 13px; font-style: normal; color: var(--text-2); }
+.msand-steps strong { font-size: 14.5px; font-weight: 550; }
+.msand-steps p { margin-top: 1px; font-size: 13.5px; color: var(--text-2); }
+.msand-steps [data-done="true"] i { background: var(--accent-fill); color: var(--accent-ink); }

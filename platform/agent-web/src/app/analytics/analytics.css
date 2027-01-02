@@ -1,0 +1,119 @@
+/* Аналитика и CAPI (/analytics). Основа в catalog.css, ads.css, sales.css, карточки в team.css, каркас в crm/audit/audit.css. */
+.mana .mcat-tabs { flex-shrink: 0; }
+.mana-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
+.mana-toolbar__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mana-toolbar .mads-select { width: 190px; }
+.mana-toolbar .mads-select.mana-period { width: auto; min-width: 146px; }
+.mana-toolbar .mads-select > button { min-height: 42px; }
+.mana-period__panel { position: absolute; right: 0; z-index: 50; margin-top: 4px; width: 268px; padding: 6px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--field); box-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.7); }
+.mana .mana-period__panel .mana-period__opt { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 8px; font-size: 13.5px; text-align: left; color: var(--text-1); }
+.mana .mana-period__panel .mana-period__opt:hover { background: rgb(var(--tint) / 0.08); }
+.mana .mana-period__panel .mana-period__opt[aria-selected="true"] { background: var(--accent-fill); font-weight: 500; color: var(--accent-ink); }
+.mana-period__custom { display: grid; gap: 8px; margin-top: 6px; padding: 8px 6px 4px; border-top: 1px solid var(--line); }
+.mana-period__custom label { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+.mana-period__custom .mcat-input { min-height: 36px; padding: 4px 10px; font-size: 13px; }
+.mana-empty { margin-top: 0; }
+.mana-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mana-filters .mads-select { width: 200px; }
+.mana-filters .mads-select > button { min-height: 42px; }
+.mana-filters .mcat-btn { min-height: 42px; }
+.mana-dates { display: flex; flex-wrap: wrap; gap: 8px; }
+.mana-dates .mcat-input { width: 150px; }
+.mana-filters .mana-search { flex: 1 1 260px; width: auto; min-width: 0; }
+.mana-body { transition: opacity 150ms ease; }
+.mana-body[aria-busy="true"] { opacity: 0.6; }
+
+.mana .mana-stats { grid-template-columns: 1fr 1fr; }
+.mana-stats > div:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.mana-stats dd { font-size: 21px; }
+@container (min-width: 800px) {
+  .mana .mana-stats { grid-template-columns: repeat(5, 1fr); }
+  .mana-stats > div:last-child:nth-child(odd) { grid-column: auto; }
+}
+.mana .mana-funnel { grid-template-columns: 1fr 1fr; }
+.mana-funnel dd + dd { margin-top: 5px; font-size: 13px; font-weight: 400; line-height: 1.4; letter-spacing: 0; color: var(--text-2); }
+@container (min-width: 800px) { .mana .mana-funnel { grid-template-columns: repeat(4, 1fr); } }
+.mana-section { display: grid; gap: 10px; }
+.mana-section > h2 { font-size: 17px; line-height: 1.3; }
+
+.mana-two { display: grid; gap: 16px; }
+.mana-two > * { min-width: 0; }
+@container (min-width: 960px) { .mana-two { grid-template-columns: 2fr 3fr; } }
+.mana-regions { display: grid; gap: 16px; margin-top: 18px; font-size: 14px; }
+.mana-regions div { display: flex; justify-content: space-between; gap: 12px; }
+.mana-regions strong { min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
+.mana-regions span { flex-shrink: 0; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.mana-regions i { display: block; height: 8px; min-width: 3px; margin: 7px 0 6px; border-radius: 0 4px 4px 0; background: var(--accent-fill); }
+.mana-regions small { font-size: 13px; color: var(--text-2); }
+.mana .mana-accounts { margin-top: -22px; border-top: 0; }
+.mana .mana-accounts thead th { padding-top: 18px; padding-bottom: 14px; }
+.mana .mana-accounts table { min-width: 560px; }
+.mana-accounts small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--text-3); }
+
+/* ---------- График ---------- */
+.mana-chart__read { min-height: 34px; font-size: 14px; color: var(--text-2); }
+.mana-chart__read strong { margin-right: 4px; font-size: 22px; font-weight: 600; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; color: var(--text-1); }
+.mana-chart { position: relative; height: 200px; margin-top: 14px; cursor: crosshair; touch-action: pan-y; }
+.maudit .mana-chart:focus-visible { outline-offset: 6px; border-radius: 4px; }
+.mana-chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.mana-chart path { fill: none; vector-effect: non-scaling-stroke; }
+.mana-chart .mana-chart__area { fill: var(--accent-soft); }
+.mana-chart__line { stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.mana-chart__zero { stroke: var(--line-strong); stroke-width: 1; }
+.mana-chart__cross { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line-strong); pointer-events: none; }
+.mana-chart__dot { position: absolute; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%; background: var(--accent-fill); box-shadow: 0 0 0 2px var(--panel); pointer-events: none; }
+.mana-chart__axis { display: flex; justify-content: space-between; margin-top: 10px; font-size: 13px; color: var(--text-2); }
+
+/* ---------- Таблицы ---------- */
+.mana .mads-table td { vertical-align: middle; overflow-wrap: anywhere; }
+.mana .mads-table small.is-bad { max-width: 240px; color: var(--danger); }
+.mana-ads table { min-width: 1080px; }
+.mana-ad { display: flex; align-items: center; gap: 12px; width: 250px; text-align: left; }
+.mana-ad > :is(img, i) { flex-shrink: 0; width: 60px; height: 44px; border-radius: 8px; object-fit: cover; background: var(--field); }
+.mana-ad > i { display: flex; align-items: center; justify-content: center; font-size: 12px; font-style: normal; color: var(--text-2); }
+.mana-ad span { min-width: 0; }
+.mana-ad :is(strong, small) { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.mana-ad:hover strong { color: var(--accent); }
+.mana-leads table { min-width: 1040px; }
+.mana-leads td:first-child { min-width: 180px; max-width: 230px; }
+.mana-leads td:nth-child(2) { min-width: 160px; max-width: 220px; }
+.mana-leads td:nth-child(5) { min-width: 175px; }
+.mana-leads select.mcat-input { width: 215px; padding-inline: 10px; }
+.mana-leads input.mcat-input { width: 125px; }
+.mana-log table { min-width: 860px; }
+.mana-log td:nth-child(2) { max-width: 270px; }
+.mana-log td:last-child { max-width: 260px; }
+.mana-reasons { display: grid; gap: 10px; margin-top: 14px; font-size: 14px; color: var(--text-2); }
+.mana-reasons li { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.mana-reasons li > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.mana-reasons .mteam-tag { flex-shrink: 0; }
+
+/* ---------- Окна ---------- */
+.mana.msales .mana-dialog[role="dialog"] { overflow: visible; }
+.mana .mana-dialog { max-width: 620px; container-type: inline-size; }
+.mana-dialog:focus-visible { outline: none; }
+.mana .mana-dialog > * + * { margin-top: 18px; }
+.mana .mana-dialog > h3 + * { margin-top: 10px; }
+.mana-dialog__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mana-dialog__top > div { min-width: 0; overflow-wrap: anywhere; }
+.mana-x { display: flex; flex-shrink: 0; align-items: center; justify-content: center; width: 40px; height: 40px; margin: -7px -9px 0 0; color: var(--text-2); }
+.mana-x:hover:not(:disabled) { background: rgb(var(--tint) / 0.08); color: var(--text-1); }
+.mana-fields { display: grid; gap: 16px 12px; }
+.mana-fields > * { min-width: 0; }
+@container (min-width: 440px) { .mana-fields { grid-template-columns: 1fr 1fr; } .mana-fields .is-full { grid-column: 1 / -1; } }
+.mana .mana-dialog .mana-fields .mads-select > button { min-height: 42px; font-size: 14px; }
+.mana-preview { width: 100%; max-height: 300px; border-radius: 12px; object-fit: cover; }
+.mana-about { display: grid; gap: 12px; font-size: 14px; }
+.mana-about dt { font-size: 13px; color: var(--text-2); }
+.mana-about dd { margin-top: 2px; white-space: pre-line; overflow-wrap: anywhere; }
+@media (max-width: 767px) {
+  .mana-toolbar__controls { width: 100%; }
+  .mana-toolbar__controls > .mads-select { flex: 1 1 140px; width: auto; }
+  .mana-period__panel { left: 0; right: auto; }
+  .mana-filters > .mads-select { flex: 1 1 150px; width: auto; }
+  .mana-dates { flex: 1 1 100%; }
+  .mana-dates .mcat-input { flex: 1 1 140px; width: 140px; min-width: 0; padding-inline: 10px; }
+}
+@media (max-width: 599px) {
+  .mana .mana-accounts { margin-top: -18px; }
+}

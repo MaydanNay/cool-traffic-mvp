@@ -1,0 +1,10 @@
+export * as whatsapp from "@/lib/integrations/meta/whatsapp";
+export * as whatsappReply from "@/lib/integrations/meta/whatsapp-reply";
+export * as instagram from "@/lib/integrations/meta/instagram";
+export * as instagramReply from "@/lib/integrations/meta/instagram-reply";
+export * as threads from "@/lib/integrations/meta/threads";
+export * as wazzup from "@/lib/integrations/meta/wazzup";
+export * as metaChannelCreds from "@/lib/integrations/meta/meta-channel-creds";
+export * as metaGraphFetch from "@/lib/integrations/meta/meta-graph-fetch";
+export * from "@/lib/integrations/meta/cool-traffic-client";
+export * from "@/lib/integrations/meta/cool-traffic-proxy";

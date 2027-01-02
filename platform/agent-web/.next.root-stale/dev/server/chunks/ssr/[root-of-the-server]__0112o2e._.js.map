@@ -1,0 +1,6 @@
+{
+  "version": 3,
+  "sources": [],
+  "sections": [
+    {"offset": {"line": 46, "column": 0}, "map": {"version":3,"sources":["file:///app/agent-web/src/components/TelegramWebAppBootstrap.tsx"],"sourcesContent":["\"use client\";\n\nimport { useEffect } from \"react\";\n\n/** Expands Telegram Mini App chrome; safe no-op outside Telegram. */\nexport default function TelegramWebAppBootstrap() {\n  useEffect(() => {\n    const tg = window.Telegram?.WebApp;\n    if (!tg) return;\n    try {\n      tg.ready();\n      tg.expand();\n    } catch {\n      /* ignore */\n    }\n  }, []);\n\n  return null;\n}\n"],"names":["TelegramWebAppBootstrap","tg","window","Telegram","WebApp","ready","expand"],"mappings":";;;;AAEA;AAFA;;AAKe,SAASA;IACtB,IAAA,kNAAS,EAAC;QACR,MAAMC,KAAKC,OAAOC,QAAQ,EAAEC;QAC5B,IAAI,CAACH,IAAI;QACT,IAAI;YACFA,GAAGI,KAAK;YACRJ,GAAGK,MAAM;QACX,EAAE,OAAM;QACN,UAAU,GACZ;IACF,GAAG,EAAE;IAEL,OAAO;AACT"}}]
+}

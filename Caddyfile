@@ -1,0 +1,29 @@
+{$CLIENT_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	@blocked path /docs /redoc /openapi.json
+	respond @blocked 404
+
+	handle /webhooks/* {
+		reverse_proxy cool-traffic:8000
+	}
+
+	handle /onboarding/brief {
+		reverse_proxy cool-traffic:8000
+	}
+
+	@root path /
+	handle @root {
+		redir /ads 302
+	}
+
+	handle {
+		reverse_proxy agent-web:3003
+	}
+}
