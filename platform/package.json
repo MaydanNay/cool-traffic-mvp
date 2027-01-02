@@ -1,0 +1,28 @@
+{
+  "name": "agents_workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI-manager + CRM sales stack (agent, agent-web, crm bots)",
+  "scripts": {
+    "postinstall": "prisma generate",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "db:migrate:dev": "prisma migrate dev",
+    "db:push": "prisma db push",
+    "sync:prisma": "bash deploy/sync-agent-web-prisma-client.sh . && bash deploy/sync-crm-prisma-client.sh . && bash deploy/sync-agent-prisma-client.sh . && bash deploy/sync-amo-prisma-client.sh . && bash deploy/sync-analytics-prisma-client.sh .",
+    "amo:bootstrap": "npm run amo:bootstrap --prefix amo",
+    "amo:reprocess": "npm run amo:reprocess --prefix amo",
+    "analytics:recalc": "npm run analytics:recalc --prefix analytics",
+    "analytics:eval-check": "npm run analytics:eval-check --prefix analytics"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "^7.10.0",
+    "@prisma/client": "^7.10.0",
+    "dotenv": "^17.4.2",
+    "pg": "^8.23.0"
+  },
+  "devDependencies": {
+    "prisma": "^7.10.0",
+    "typescript": "^5"
+  }
+}

@@ -1,0 +1,805 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Sales lead from Mini App / messaging channels (TG, IG, WA, Threads, Wazzup).
+model Lead {
+  id             String        @id @default(uuid())
+  workspaceId    String        @default("default")
+  name           String
+  phone          String?
+  email          String?
+  source         String?
+  status         LeadStatus    @default(NEW)
+  /// Telegram user id from Mini App initData / client bot (stringified).
+  telegramUserId String?
+  /// Channel the contact first wrote from (null = classic Mini App /apply only).
+  channel        AgentChannel?
+  /// Raw platform id (TG user id, IG PSID, WA phone, Threads id, Wazzup chatId).
+  platformUserId String?
+  /// @username when known (IG / Threads / TG / Wazzup).
+  username       String?
+  /// Free-text log of inquiries / AI CRM notes (append-only from agent + editable in admin).
+  notes          String?       @db.Text
+  /// Fit quiz answers from client mini-app (questionId → optionId + labels).
+  quizAnswers    Json?
+  quizFit        String?
+  /// Ответственный менеджер (TenantUser.id или email).
+  assignedToId   String?
+  tags           String[]      @default([])
+  /// Рекламная атрибуция и идемпотентность входящего события.
+  attrSource     String?
+  adId           String?
+  campaignId     String?
+  ctwaClid       String?
+  eventId        String?       @unique
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  deals          Deal[]
+
+  /// DB enforces one open lead per telegramUserId via partial unique index
+  /// Lead_telegramUserId_open_uidx (NEW/CONTACTED/QUALIFIED/CONVERTED).
+  /// And one open lead per channel+platformUserId via Lead_channel_platform_open_uidx.
+  @@index([telegramUserId])
+  @@index([channel, platformUserId])
+  @@index([phone])
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, assignedToId])
+  @@index([workspaceId, adId])
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  CONVERTED
+  REJECTED
+}
+
+/// Singleton settings for the sales AI consultant (id = "default").
+model AgentSettings {
+  id                String   @id @default("default")
+  salesEnabled      Boolean  @default(true)
+  /// Channel toggles. Credentials: UI/DB preferred, .env as fallback.
+  instagramEnabled  Boolean  @default(false)
+  /// When Instagram is on: answer Direct messages (default on — preserves prior behaviour).
+  instagramDirectEnabled   Boolean  @default(true)
+  /// When Instagram is on: answer comments on posts/reels (public reply under the comment).
+  instagramCommentsEnabled Boolean  @default(false)
+  whatsappEnabled   Boolean  @default(false)
+  wazzupEnabled     Boolean  @default(false)
+  threadsEnabled    Boolean  @default(false)
+  /// Meta Instagram credentials from agent console (overrides .env when set).
+  instagramCreds    Json?
+  /// Meta WhatsApp Cloud API credentials from agent console (overrides .env when set).
+  whatsappCreds     Json?
+  /// Telegram bot credentials from agent console (overrides CLIENT_BOT_TOKEN when set).
+  telegramCreds     Json?
+  /// Meta Threads API credentials from agent console (overrides .env when set).
+  threadsCreds      Json?
+  /// LLM for sales/admin consultant replies (OpenAI or Anthropic).
+  llmModel          String   @default("gpt-6-luna")
+  /// Editable system-prompt skeleton (role + rules). Knowledge/extra appended at runtime.
+  promptBase        String?  @db.Text
+  knowledgeBase     String   @db.Text
+  extraInstructions String?  @db.Text
+  welcomeMessage    String?  @db.Text
+  /// Display name for the sales AI (injected into the system prompt).
+  managerName       String?
+  /// Idle pause before flushing a burst of inbound messages (ms). Resets on each new message.
+  inboundIdleMs     Int      @default(12000)
+  /// Hard cap for how long a burst can wait before flush (ms). Must be >= inboundIdleMs.
+  inboundMaxWaitMs  Int      @default(30000)
+  updatedAt         DateTime @updatedAt
+  createdAt         DateTime @default(now())
+}
+
+/// Keyword auto-replies for the sales consultant. Empty reply payload = silence (no LLM).
+model AgentKeyword {
+  id           String   @id @default(uuid())
+  enabled      Boolean  @default(true)
+  /// Phrase to match in the inbound user text (case-insensitive).
+  keyword      String
+  /// "contains" (default) or "exact" (whole message equals keyword).
+  matchMode    String   @default("contains")
+  /// Optional fixed reply text. Empty + no link/file → agent stays silent.
+  message      String?  @db.Text
+  /// Optional URL appended to the reply (or sent alone).
+  link         String?
+  fileName     String?
+  fileMimeType String?
+  fileData     Bytes?
+  fileSize     Int?
+  sortOrder    Int      @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([enabled, sortOrder])
+}
+
+/// Uploaded knowledge files for the sales consultant (phase-1: text extract → prompt; later RAG chunks).
+enum KnowledgeDocumentStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+model KnowledgeDocument {
+  id          String                  @id @default(uuid())
+  title       String
+  filename    String
+  mimeType    String
+  sizeBytes   Int
+  /// Extracted plain text for prompt injection / future chunking.
+  textExtract String?                 @db.Text
+  status      KnowledgeDocumentStatus @default(PENDING)
+  error       String?
+  /// Raw file bytes (small docs); future: MinIO key instead.
+  data        Bytes?
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+
+  @@index([status, createdAt])
+}
+
+enum AgentChannel {
+  telegram
+  instagram
+  whatsapp
+  wazzup
+  threads
+  test
+  amocrm
+  bitrix24
+}
+
+enum AgentMessageAuthorType {
+  CLIENT
+  MANAGER
+  BOT
+}
+
+enum AmoRawEventSource {
+  WEBHOOK
+  API_EVENTS
+  BOOTSTRAP
+}
+
+enum AgentConversationMode {
+  AGENT
+  HUMAN
+}
+
+/// Sales-consultant inbox thread (one per channel + external user).
+model AgentConversation {
+  id             String                @id @default(uuid())
+  workspaceId    String                @default("default")
+  channel        AgentChannel
+  /// Agent memory key (may be namespaced/hashed for IG/WA).
+  externalUserId String
+  /// Raw platform id for outbound sends (Telegram chat id, IG PSID, WA phone, Wazzup chatId).
+  platformUserId String?
+  /// Channel-specific extras (e.g. Wazzup chatType/channelId/avatarUri).
+  platformMeta   Json?
+  displayName    String?
+  preview        String?               @db.Text
+  mode           AgentConversationMode @default(AGENT)
+  /// When set, HUMAN mode auto-expires back to AGENT after this time. Null = until manual return.
+  humanUntil     DateTime?
+  /// Last resolved catalog product for this thread (practicum, ai_creator, …).
+  currentProductId String?
+  /// amoCRM inbox threads are view-only in the console and the AI agent.
+  readOnly       Boolean               @default(false)
+  /// Attribute only. amoCRM dialog identity is amoLeadId, then amoContactId.
+  amoTalkId      Int?
+  amoLeadId      Int?
+  amoContactId   Int?
+  lastMessageAt  DateTime              @default(now())
+  /// CLIENT / MANAGER / BOT / OPERATOR — last stored message, for «waiting» SQL.
+  lastMessageDirection String?
+  lastClientMessageAt  DateTime?
+  /// amoCRM event time of the last applied talk/lead snapshot.
+  amoStateAt     DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+  messages       AgentMessage[]
+  deals          Deal[]
+
+  @@unique([channel, externalUserId])
+  @@index([lastMessageAt])
+  @@index([workspaceId, lastMessageAt])
+  @@index([mode, humanUntil])
+  @@index([channel, lastMessageAt])
+  @@index([amoLeadId])
+  @@index([amoTalkId])
+  @@index([amoContactId])
+  @@index([lastMessageDirection, lastClientMessageAt])
+  @@index([readOnly])
+}
+
+model AgentMessage {
+  id             String            @id @default(uuid())
+  conversationId String
+  /// user | assistant | operator
+  role           String
+  content        String            @db.Text
+  meta           Json?
+  createdAt      DateTime          @default(now())
+  /// amoCRM: CLIENT / MANAGER / BOT. Null for existing channels.
+  authorType     AgentMessageAuthorType?
+  amoMessageId   String?           @unique
+  amoAuthorId    Int?
+  amoAuthorName  String?
+  amoLeadResponsibleId Int?
+  /// Send time from amoCRM (not insert time). Stage-2 metrics use this.
+  sentAt         DateTime?
+  textAvailable  Boolean           @default(true)
+  conversation   AgentConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([conversationId, sentAt])
+}
+
+model AmoRawEvent {
+  id          String            @id @default(uuid())
+  source      AmoRawEventSource
+  eventType   String
+  externalId  String
+  /// sha256 of canonical JSON of the event element.
+  dedupKey    String
+  payload     Json
+  receivedAt  DateTime          @default(now())
+  processedAt DateTime?
+  error       String?
+
+  @@unique([source, dedupKey])
+  @@index([receivedAt])
+  @@index([processedAt])
+  @@index([externalId])
+}
+
+model AmoUser {
+  id         String   @id @default(uuid())
+  amoUserId  Int      @unique
+  name       String
+  email      String?
+  isActive   Boolean  @default(true)
+  isExcluded Boolean  @default(false)
+  updatedAt  DateTime @updatedAt
+  createdAt  DateTime @default(now())
+}
+
+model AmoLead {
+  id                 String    @id @default(uuid())
+  amoLeadId          Int       @unique
+  name               String
+  pipelineId         Int?
+  statusId           Int?
+  responsibleUserId  Int?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+  /// amoCRM last_modified / updated_at of the last applied snapshot.
+  amoUpdatedAt       DateTime?
+  closedAt           DateTime?
+
+  @@index([responsibleUserId])
+}
+
+model AmoPipeline {
+  id             String   @id @default(uuid())
+  amoPipelineId  Int      @unique
+  name           String
+  statuses       Json
+  updatedAt      DateTime @updatedAt
+  createdAt      DateTime @default(now())
+}
+
+model AmoSyncState {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+enum ResponseEventStatus {
+  ANSWERED
+  OPEN
+}
+
+enum ReportRecipientRole {
+  OWNER
+  ROP
+}
+
+enum AlertLevel {
+  FIRST
+  ESCALATION
+}
+
+enum AnalyticsSendStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum DialogEvaluationStatus {
+  OK
+  ERROR
+  SKIPPED
+}
+
+/// Singleton analytics settings (id = "default"). DB overrides .env defaults.
+model AnalyticsSettings {
+  id                   String   @id @default("default")
+  timezone             String   @default("Asia/Almaty")
+  workHours            Json
+  holidays             Json
+  alertNewMin          Int      @default(10)
+  alertOtherMin        Int      @default(30)
+  alertEscalationMin   Int      @default(120)
+  normFirstMin         Int      @default(10)
+  normOtherMin         Int      @default(30)
+  reportTime           String   @default("09:00")
+  evalModel            String   @default("gpt-6-luna")
+  dailyLlmBudgetUsd    Float    @default(3)
+  showClientSnippet    Boolean  @default(true)
+  sourceChannel        String   @default("amocrm")
+  lastRecalcAt         DateTime?
+  lastEvalAt           DateTime?
+  lastReportAt         DateTime?
+  lastEvalStatus       String?
+  lastReportStatus     String?
+  evalSampled          Boolean  @default(false)
+  updatedAt            DateTime @updatedAt
+  createdAt            DateTime @default(now())
+}
+
+model ReportRecipient {
+  id             String              @id @default(uuid())
+  telegramChatId String              @unique
+  name           String
+  role           ReportRecipientRole
+  alertsEnabled  Boolean             @default(true)
+  reportEnabled  Boolean             @default(true)
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+}
+
+model ResponseEvent {
+  id                    String              @id @default(uuid())
+  conversationId        String
+  clientMessageId       String              @unique
+  replyMessageId        String?
+  amoUserId             Int?
+  isFirstInConversation Boolean             @default(false)
+  clientAt              DateTime
+  replyAt               DateTime?
+  responseSecRaw        Int?
+  responseSecWork       Int?
+  status                ResponseEventStatus
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  @@index([status, clientAt])
+  @@index([conversationId, clientAt])
+  @@index([amoUserId, clientAt])
+}
+
+model DailyManagerStats {
+  id                     String   @id @default(uuid())
+  date                   DateTime @db.Date
+  /// null = whole department
+  amoUserId              Int?
+  newInquiries           Int      @default(0)
+  waitsOpened            Int      @default(0)
+  answered               Int      @default(0)
+  unanswered             Int      @default(0)
+  unansweredInNew        Int      @default(0)
+  firstResponseMedianMin Float?
+  firstResponseAvgMin    Float?
+  responseMedianMin      Float?
+  responseAvgMin         Float?
+  responseP90Min         Float?
+  inNormShare            Float?
+  inNormCount            Int      @default(0)
+  firstInNormShare       Float?
+  longestWaitSec         Int?
+  longestWaitLeadId      Int?
+  longestWaitConversationId String?
+  avgQualityScore        Float?
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  @@index([date])
+}
+
+model DialogEvaluation {
+  id             String                  @id @default(uuid())
+  conversationId String
+  date           DateTime                @db.Date
+  amoUserId      Int?
+  scores         Json
+  totalScore     Int
+  flags          String[]
+  summary        String                  @db.Text
+  worstQuote     String?
+  model          String
+  promptVersion  String
+  costUsd        Float                   @default(0)
+  status         DialogEvaluationStatus
+  error          String?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  @@unique([conversationId, date])
+  @@index([date, totalScore])
+}
+
+model AlertLog {
+  id              String              @id @default(uuid())
+  clientMessageId String
+  conversationId  String              @default("")
+  level           AlertLevel
+  recipientId     String
+  text            String              @default("") @db.Text
+  sentAt          DateTime?
+  status          AnalyticsSendStatus
+  error           String?
+  attempts        Int                 @default(0)
+  nextAttemptAt   DateTime?
+  retryCount      Int                 @default(0)
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+
+  @@unique([clientMessageId, level, recipientId])
+  @@index([status, nextAttemptAt])
+  @@index([status, createdAt])
+}
+
+model ReportLog {
+  id            String              @id @default(uuid())
+  date          DateTime            @db.Date
+  recipientId   String
+  text          String              @db.Text
+  sentAt        DateTime?
+  status        AnalyticsSendStatus
+  error         String?
+  attempts      Int                 @default(0)
+  nextAttemptAt DateTime?
+  retryCount    Int                 @default(0)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+
+  @@unique([date, recipientId])
+  @@index([status, nextAttemptAt])
+}
+
+/// Per-day markers: recalc once, evaluation completeness for that report day.
+model AnalyticsDayState {
+  date               DateTime  @id @db.Date
+  recalcAt           DateTime?
+  evalSampled        Boolean   @default(false)
+  evalSkippedBudget  Boolean   @default(false)
+  evalIncomplete     Boolean   @default(false)
+  updatedAt          DateTime  @updatedAt
+}
+
+/// Per-tenant тумблеры модулей (например, cool_traffic_bridge, whatsapp_ai, instagram_ai).
+model WorkspaceModule {
+  id          String   @id @default(uuid())
+  workspaceId String   @default("default")
+  moduleKey   String
+  enabled     Boolean  @default(false)
+  config      Json?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([workspaceId, moduleKey])
+  @@index([workspaceId])
+}
+
+enum PipelineStage {
+  new
+  in_progress
+  qualified
+  won
+  lost
+}
+
+enum TenantRole {
+  admin
+  manager
+  viewer
+}
+
+/// Пользователь тенанта с ролью для изоляции CRM.
+model TenantUser {
+  id               String     @id @default(uuid())
+  workspaceId      String     @default("default")
+  email            String
+  name             String
+  role             TenantRole @default(manager)
+  active           Boolean    @default(true)
+  telegramUsername String?
+  telegramUserId   String?
+  targetDeals      Int?
+  targetWon        Int?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  @@unique([workspaceId, email])
+  @@index([workspaceId])
+  @@index([workspaceId, telegramUsername])
+}
+
+/// Сделка CRM с привязкой к воркспейсу, лиду, диалогу и рекламной атрибуции.
+model Deal {
+  id             String             @id @default(uuid())
+  workspaceId    String             @default("default")
+  leadId         String
+  conversationId String?
+  title          String
+  stage          PipelineStage      @default(new)
+  amount         Float              @default(0)
+  currency       String             @default("KZT")
+  assignedToId   String?
+  tags           String[]           @default([])
+  notes          String?            @db.Text
+  source         String?
+  adId           String?
+  campaignId     String?
+  ctwaClid       String?
+  eventId        String?            @unique
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  lead           Lead               @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  conversation   AgentConversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  stageHistory   DealStageHistory[]
+
+  @@index([workspaceId, stage, createdAt])
+  @@index([workspaceId, assignedToId])
+  @@index([workspaceId, adId])
+  @@index([leadId])
+}
+
+/// Аудит-история переходов сделки по стадиям воронки.
+model DealStageHistory {
+  id          String         @id @default(uuid())
+  workspaceId String         @default("default")
+  dealId      String
+  fromStage   PipelineStage?
+  toStage     PipelineStage
+  changedBy   String
+  note        String?        @db.Text
+  createdAt   DateTime       @default(now())
+  deal        Deal           @relation(fields: [dealId], references: [id], onDelete: Cascade)
+
+  @@index([dealId, createdAt])
+  @@index([workspaceId, createdAt])
+}
+
+/// Задачи по сделке/лиду внутри тенанта.
+model CrmTask {
+  id                      String    @id @default(uuid())
+  workspaceId             String    @default("default")
+  dealId                  String?
+  leadId                  String?
+  title                   String
+  dueAt                   DateTime?
+  completed               Boolean   @default(false)
+  assignedToId            String?
+  externalCalendarEventId String?
+  externalCalendarId      String?
+  lastReminderSentAt      DateTime?
+  escalationSentAt        DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  @@index([workspaceId, completed, dueAt])
+}
+
+enum TaskDraftStatus {
+  pending
+  confirmed
+  cancelled
+  expired
+}
+
+/// Черновик задачи, распарсенный Telegram-ботом из рабочего чата до подтверждения.
+model TaskDraft {
+  id                 String          @id @default(uuid())
+  workspaceId        String          @default("default")
+  chatId             String
+  messageId          String
+  rawText            String          @db.Text
+  title              String
+  assigneeUserId     String?
+  assigneeHandle     String?
+  dueAt              DateTime?
+  confidence         Float           @default(0)
+  needsClarification Boolean         @default(false)
+  status             TaskDraftStatus @default(pending)
+  confirmedTaskId    String?
+  expiresAt          DateTime
+  createdAt          DateTime        @default(now())
+  resolvedAt         DateTime?
+
+  @@unique([workspaceId, chatId, messageId])
+  @@index([workspaceId, status, expiresAt])
+}
+
+/// Outbox-очередь для внешних CRM/учётных интеграций (1С, Bitrix24, Kaspi, архивы).
+model CrmOutbox {
+  id             String    @id @default(uuid())
+  workspaceId    String    @default("default")
+  target         String
+  eventType      String
+  idempotencyKey String    @unique
+  payload        Json
+  status         String    @default("pending")
+  attempts       Int       @default(0)
+  lastError      String?   @db.Text
+  nextRetryAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([workspaceId, status, nextRetryAt])
+}
+
+enum SalesAuditStatus {
+  queued
+  running
+  completed
+  failed
+}
+
+/// Запуск ИИ-аудита переписок отдела продаж (per-tenant).
+model SalesAuditRun {
+  id                     String           @id @default(uuid())
+  workspaceId            String           @default("default")
+  requestedById          String
+  periodFrom             DateTime
+  periodTo               DateTime
+  managerId              String?
+  status                 SalesAuditStatus @default(queued)
+  totalConversations     Int              @default(0)
+  avgFirstResponseSec    Int?
+  lostOpportunitiesCount Int              @default(0)
+  overallScore           Int              @default(0)
+  summaryText            String?          @db.Text
+  topIssuesJson          Json?
+  errorMessage           String?          @db.Text
+  createdAt              DateTime         @default(now())
+  completedAt            DateTime?
+  items                  SalesAuditItem[]
+
+  @@index([workspaceId, createdAt])
+}
+
+/// Разбор отдельного диалога в рамках SalesAuditRun.
+model SalesAuditItem {
+  id                String        @id @default(uuid())
+  auditRunId        String
+  workspaceId       String        @default("default")
+  conversationId    String
+  dealId            String?
+  score             Int           @default(0)
+  firstResponseSec  Int?
+  isLostOpportunity Boolean       @default(false)
+  missedObjections  String[]      @default([])
+  stageMismatch     String?
+  summary           String        @db.Text
+  recommendations   String[]      @default([])
+  createdAt         DateTime      @default(now())
+  auditRun          SalesAuditRun @relation(fields: [auditRunId], references: [id], onDelete: Cascade)
+
+  @@index([auditRunId])
+  @@index([workspaceId, createdAt])
+}
+
+/// AI-разбор телефонного звонка менеджера (внутри модуля AI-аудита продаж).
+model SalesCallAudit {
+  id                String   @id @default(uuid())
+  workspaceId       String   @default("default")
+  uploadedById      String
+  managerId         String?
+  managerName       String?
+  source            String   @default("manual")
+  externalCallId    String?
+  dealId            String?
+  clientLabel       String?
+  filename          String
+  mimeType          String
+  sizeBytes         Int      @default(0)
+  durationSec       Int?
+  checklistPreset   String   @default("standard")
+  status            String   @default("completed")
+  transcriptText    String   @db.Text
+  dialogueJson      Json?
+  score             Int      @default(0)
+  isLostOpportunity Boolean  @default(false)
+  estimatedLossKzt  Int?
+  checklistJson     Json?
+  mistakesJson      Json?
+  missedObjections  String[] @default([])
+  summary           String   @db.Text
+  recommendations   String[] @default([])
+  recordingUrl      String?  @db.Text
+  attempts          Int      @default(0)
+  nextAttemptAt     DateTime?
+  errorMessage      String?  @db.Text
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, managerId, createdAt])
+  @@index([status, nextAttemptAt])
+  @@index([workspaceId, source, externalCallId])
+}
+
+/// Запрос отзыва клиента и перехват негатива (модуль ai_reputation).
+model ReputationRequest {
+  id                String    @id @default(uuid())
+  workspaceId       String    @default("default")
+  token             String    @unique
+  source            String    @default("manual")
+  externalOrderId   String?
+  dealId            String?
+  clientName        String?
+  clientPhoneMasked String?
+  branchName        String?
+  channel           String    @default("link")
+  deliveryStatus    String    @default("ready")
+  deliveryError     String?   @db.Text
+  status            String    @default("pending")
+  rating            Int?
+  feedbackText      String?   @db.Text
+  issueCategory     String?
+  aiDraftReply      String?   @db.Text
+  redirectedTo      String?
+  resolutionNote    String?   @db.Text
+  ratedAt           DateTime?
+  resolvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, status, createdAt])
+  @@index([workspaceId, source, externalOrderId])
+}
+
+/// Снимок сводки к планёрке (понедельник / пятница / ручная) по тенанту.
+model StandupDigest {
+  id            String   @id @default(uuid())
+  workspaceId   String   @default("default")
+  digestType    String   // monday | friday | manual
+  periodFrom    DateTime
+  periodTo      DateTime
+  generatedById String?
+  payloadJson   Json
+  createdAt     DateTime @default(now())
+
+  @@index([workspaceId, createdAt])
+}
+
+/// Служебное состояние интеграции Битрикс24 (статус вебхука, последней сверки, портала).
+model BitrixSyncState {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}
+
+/// Справочник пользователей портала Битрикс24.
+model BitrixUser {
+  id           String   @id @default(uuid())
+  bitrixUserId String   @unique
+  name         String
+  email        String?
+  isExcluded   Boolean  @default(false)
+  updatedAt    DateTime @updatedAt
+}

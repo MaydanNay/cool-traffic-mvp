@@ -1,0 +1,219 @@
+/* CRM (/crm). Палитра и основа в catalog.css и ads.css, меню в sales.css, здесь доска и карточка сделки. */
+.mcrm-page { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }
+.mcrm-head { display: grid; flex-shrink: 0; gap: 14px; padding: 20px 24px 14px; }
+.mcrm-head__row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.mcrm-head h1 { font-size: 26px; line-height: 1.15; }
+.mcrm-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mcrm-search { flex: 1 1 220px; max-width: 380px; }
+.mcrm .mcat-input { min-height: 42px; padding-block: 8px; font-size: 14px; color-scheme: inherit; }
+.mcrm .mcat-input:focus-visible { outline: none; }
+.mcrm .mcat-input:disabled { opacity: 0.65; }
+.mcrm .mcrm-filters .mcat-input { min-height: 40px; }
+.mcrm .mcrm-toolbar-btn { min-height: 40px; padding: 0 15px; }
+.mcrm-export-btn { margin-left: auto; }
+.mcrm-filter-wrap { position: relative; flex-shrink: 0; }
+.mcrm-filter-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.mcrm-filter-btn[data-active="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  color: var(--accent);
+}
+@media (hover: hover) {
+  .mcrm-filter-btn:not([data-active="true"]):hover {
+    background: rgb(var(--tint) / 0.08);
+    color: var(--text-1);
+  }
+}
+.mcrm-filter-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+.mcrm-filter-panel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 45;
+  display: grid;
+  gap: 14px;
+  width: min(320px, calc(100vw - 28px));
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 18px 44px -10px rgb(0 0 0 / 0.45);
+}
+html[data-theme="light"] .mcrm-filter-panel {
+  box-shadow: 0 16px 40px -12px rgb(0 0 0 / 0.18);
+}
+.mcrm-filter-group { display: grid; gap: 6px; min-width: 0; }
+.mcrm-filter-group .mcat-label { margin-bottom: 0; }
+.mcrm-filter-panel .mads-select { width: 100%; }
+.mcrm-filter-panel .mads-select > button {
+  min-height: 40px;
+  background: var(--field);
+  border-color: var(--line);
+  font-size: 14px;
+  font-weight: 400;
+}
+.mcrm-filter-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.mcrm-filter-preset {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--field);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+.mcrm-filter-preset[aria-pressed="true"] {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent);
+}
+@media (hover: hover) {
+  .mcrm-filter-preset:not([aria-pressed="true"]):hover {
+    background: rgb(var(--tint) / 0.08);
+    color: var(--text-1);
+  }
+}
+.mcrm-filter-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mcrm-filter-dates label { display: grid; gap: 4px; min-width: 0; font-size: 12px; color: var(--text-2); }
+.mcrm .mcrm-filter-dates .mcat-input { min-height: 38px; padding: 6px 8px; font-size: 13px; }
+.mcrm-filter-foot { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.mcrm .mcrm-filter-foot-btn { min-height: 38px; padding: 0 12px; font-size: 13.5px; }
+.mcrm .mcrm-filters .mcat-tabs, .mcrm .mcrm-voice .mcat-tabs { margin: 0; padding: 3px; }
+.mcrm .mcrm-filters .mcat-tab { min-height: 34px; }
+.mcrm-notes { flex-shrink: 0; padding: 0 24px 14px; }
+.mcrm-notes:empty { display: none; }
+
+/* ---------- Доска ---------- */
+.mcrm-board { flex: 1; min-height: 0; overflow: auto; padding: 0 24px 24px; scrollbar-width: thin; scrollbar-color: rgb(var(--tint) / 0.2) transparent; transition: opacity 150ms ease; }
+.mcrm :is(.mcrm-board, .mcrm-drawer, .mcrm-dialog):focus-visible { outline: none; }
+.mcrm-board[aria-busy="true"] { opacity: 0.6; }
+.mcrm-cols { display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 5px; min-height: 100%; }
+.mcrm-col { min-width: 0; padding: 0 8px 8px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); transition: box-shadow 150ms ease; }
+.mcrm-col[data-over="true"] { box-shadow: inset 0 0 0 2px var(--accent); }
+.mcrm-col__head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 -7px; padding: 14px 14px 10px; border-radius: 15px 15px 0 0; background: var(--panel); }
+.mcrm-col__head h2 { font-size: 14px; font-weight: 550; letter-spacing: 0; }
+.mcrm-col__head span { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.mcrm-col__empty { padding: 4px 8px 10px; font-size: 13px; color: var(--text-3); }
+.mcrm-cards { display: grid; gap: 8px; }
+.mcrm-card { display: grid; gap: 5px; width: 100%; min-width: 0; padding: 12px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); text-align: left; transition: background-color 150ms ease, opacity 150ms ease; }
+.mcrm-card[data-drag="true"] { opacity: 0.5; }
+@media (hover: hover) { .mcrm-card:hover { background: var(--field); } }
+.mcrm-card > * { min-width: 0; overflow-wrap: anywhere; }
+.mcrm-card strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 14px; font-weight: 550; line-height: 1.35; }
+.mcrm-card__who { font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.mcrm-card__sum { font-size: 14px; font-weight: 550; font-variant-numeric: tabular-nums; }
+.mcrm-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 3px; }
+.mcrm-tag { max-width: 100%; overflow: hidden; padding: 2px 8px; border-radius: 7px; background: rgb(var(--tint) / 0.08); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+
+/* ---------- Список ---------- */
+.mcrm-list table { min-width: 860px; }
+.mcrm-list tbody tr { cursor: pointer; }
+@media (hover: hover) { .mcrm-list tbody tr:hover { background: rgb(var(--tint) / 0.04); } }
+.mcrm-list td { max-width: 260px; overflow-wrap: anywhere; }
+.mcrm-list td button { font-weight: 550; text-align: left; color: var(--text-1); }
+
+/* ---------- Карточка сделки ---------- */
+.mcrm-scrim { position: fixed; inset: 0; z-index: 50; display: flex; background: rgba(0, 0, 0, 0.6); }
+.mcrm .mcrm-drawer[role="dialog"] { overflow: hidden auto; }
+.mcrm-drawer { display: flex; flex-direction: column; gap: 24px; width: 100%; max-width: 480px; height: 100%; margin-left: auto; padding: 22px; overscroll-behavior: contain; border-left: 1px solid var(--line-strong); background: var(--panel); scrollbar-width: thin; scrollbar-color: rgb(var(--tint) / 0.2) transparent; }
+.mcrm-drawer > * { flex-shrink: 0; }
+.mcrm-drawer h3 { font-size: 15px; line-height: 1.3; }
+.mcrm-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mcrm-top > div { min-width: 0; }
+.mcrm-top h2 { font-size: 20px; line-height: 1.25; overflow-wrap: anywhere; }
+.mcrm-sub { margin-top: 4px; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
+.mcrm-x { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 40px; height: 40px; margin: -7px -9px 0 0; border-radius: 10px; color: var(--text-2); }
+.mcrm-x--sm { width: 32px; height: 32px; margin: 0; }
+.mcrm-x:hover:not(:disabled) { background: rgb(var(--tint) / 0.08); color: var(--text-1); }
+.mcrm-fields { display: grid; gap: 16px; }
+.mcrm-fields--2 { grid-template-columns: 1fr 1fr; gap: 16px 12px; }
+.mcrm-fields--2 > .is-full { grid-column: 1 / -1; }
+.mcrm-fields > * { min-width: 0; }
+.mcrm-fields .mads-select > button { min-height: 42px; background: var(--field); border-color: var(--line); font-size: 14px; font-weight: 400; }
+.mcrm-line { display: flex; gap: 8px; }
+.mcrm-line > .mcat-input { flex: 1; min-width: 0; }
+.mcrm-line > .mcat-btn { min-height: 42px; }
+.mcrm-hint { margin-top: 7px; font-size: 13px; color: var(--text-2); }
+.mcrm-hint.is-error, .mcrm .mcrm-danger { color: var(--danger); }
+.mcrm-attr { display: grid; gap: 6px; margin-top: 10px; font-size: 13.5px; }
+.mcrm-attr > div { display: flex; justify-content: space-between; gap: 16px; }
+.mcrm-attr dt { flex-shrink: 0; color: var(--text-2); }
+.mcrm-attr dd { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+.mcrm-voice { display: grid; gap: 12px; padding: 16px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.mcrm-voice form { display: grid; gap: 10px; }
+.mcrm .mcrm-voice .mcat-tabs { width: 100%; }
+.mcrm-voice .mcat-tab { flex: 1; }
+.mcrm-items { display: grid; margin-top: 10px; }
+.mcrm-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.mcrm-item label { display: flex; flex: 1; align-items: flex-start; gap: 10px; min-width: 0; cursor: pointer; overflow-wrap: anywhere; }
+.mcrm-item label > span { min-width: 0; }
+.mcrm-item input { flex-shrink: 0; width: 18px; height: 18px; margin-top: 2px; }
+.mcrm-item .is-done { text-decoration: line-through; color: var(--text-3); }
+.mcrm-item small { display: block; font-size: 13px; color: var(--text-2); }
+.mcrm-chat { display: grid; gap: 10px; max-height: 260px; margin-top: 10px; padding: 14px; overflow-y: auto; border-radius: 12px; background: var(--canvas); font-size: 14px; }
+.mcrm-chat p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.mcrm-chat b { display: block; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.mcrm-history { display: grid; gap: 8px; margin-top: 10px; font-size: 13.5px; color: var(--text-2); }
+.mcrm-history b { font-weight: 500; color: var(--text-1); }
+.mcrm-history li { overflow-wrap: anywhere; }
+.mcrm-delete { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 14px; }
+
+/* ---------- Окна ---------- */
+.mcrm-scrim--center { z-index: 60; overflow-y: auto; padding: 16px; }
+.mcrm.msales .mcrm-dialog[role="dialog"] { overflow: visible; }
+.mcrm-dialog { display: grid; gap: 20px; width: 100%; max-width: 480px; margin: auto; padding: 24px; border-radius: 20px; background: var(--panel); box-shadow: 0 0 0 1px var(--line-strong), 0 32px 80px -16px rgba(0, 0, 0, 0.7); }
+.mcrm-dialog--sm { max-width: 400px; }
+.mcrm-dialog > * { min-width: 0; }
+.mcrm-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
+@media (max-width: 767px) {
+  .mcrm-head { gap: 12px; padding: 16px 14px 12px; }
+  .mcrm-head h1 { font-size: 23px; }
+  .mcrm-notes { padding-inline: 14px; }
+  .mcrm-search { flex: 1 1 180px; max-width: none; }
+  .mcrm-export-btn { margin-left: 0; }
+  .mcrm-filter-panel { left: auto; right: 0; }
+  .mcrm-board { padding: 0 14px 16px; }
+  .mcrm-cols { grid-template-columns: repeat(5, min(78vw, 300px)); width: max-content; }
+  .mcrm-board--kanban { scroll-snap-type: x proximity; scroll-padding-inline: 14px; }
+  .mcrm-col { scroll-snap-align: start; }
+  .mcrm .mcat-input { font-size: 16px; }
+  .mcrm-drawer { padding: 18px 16px; border-left: 0; }
+}
+/* Телефон лёжа: шапка уезжает вместе с доской, иначе на сделки не остаётся места */
+@media (max-height: 480px) {
+  .mcrm-page { overflow-y: auto; }
+  .mcrm-board { flex: none; overflow-y: visible; min-height: auto; }
+}

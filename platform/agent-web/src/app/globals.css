@@ -1,0 +1,436 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light;
+  --tg-bg: #e8ecef;
+  --tg-surface: #f7f8fa;
+  --tg-text: #14171c;
+  --tg-hint: #5a636e;
+  --tg-border: #c9d0d8;
+  --tg-input: #ffffff;
+  --tg-button: #0e5c4b;
+  --tg-button-text: #f4fffb;
+  --tg-accent: #0e5c4b;
+  --tg-accent-soft: rgba(14, 92, 75, 0.1);
+  --tg-chat: #f0f2f5;
+  --tg-user-bubble: #1a1f27;
+  --tg-user-bubble-text: #f4f5f7;
+  --tg-danger: #b42318;
+  --tg-danger-bg: #fef3f2;
+  --tg-warn: #b54708;
+  --tg-ok: #067647;
+  --font-sans: "IBM Plex Sans", "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", "Menlo", monospace;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --tg-bg: #0f1419;
+  --tg-surface: #161d24;
+  --tg-text: #eef2f6;
+  --tg-hint: #96a3b2;
+  --tg-border: #2a3542;
+  --tg-input: #11171d;
+  --tg-button: #128068;
+  --tg-button-text: #f4fffb;
+  --tg-accent: #22b090;
+  --tg-accent-soft: rgba(34, 176, 144, 0.16);
+  --tg-chat: #12181f;
+  --tg-user-bubble: #1b6b58;
+  --tg-user-bubble-text: #f4fffb;
+  --tg-danger: #f97066;
+  --tg-danger-bg: rgba(180, 35, 24, 0.18);
+  --tg-warn: #f79009;
+  --tg-ok: #32d583;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+html,
+body {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none;
+}
+
+body {
+  font-family: var(--font-sans);
+  background-color: var(--tg-bg);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 0% -10%, rgba(14, 92, 75, 0.07), transparent 55%),
+    radial-gradient(ellipse 60% 40% at 100% 0%, rgba(26, 31, 39, 0.04), transparent 50%),
+    linear-gradient(180deg, #eef1f4 0%, #e4e9ed 100%);
+  color: var(--tg-text);
+  -webkit-font-smoothing: antialiased;
+}
+
+html[data-theme="dark"] body {
+  background-color: var(--tg-bg);
+  background-image:
+    radial-gradient(ellipse 80% 50% at 0% -10%, rgba(34, 176, 144, 0.12), transparent 55%),
+    radial-gradient(ellipse 60% 40% at 100% 0%, rgba(15, 20, 25, 0.4), transparent 50%),
+    linear-gradient(180deg, #11171d 0%, #0d1217 100%);
+}
+
+.font-mono,
+.font-mono textarea,
+textarea.font-mono,
+pre {
+  font-family: var(--font-mono);
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Custom thin scrollbar — matches console chrome, not OS default */
+.agent-scroll,
+.overflow-y-auto,
+.overflow-auto,
+.overflow-x-auto,
+.overflow-y-scroll,
+.overflow-x-scroll,
+textarea,
+input,
+select,
+pre,
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(14, 92, 75, 0.35) transparent;
+}
+
+.agent-scroll::-webkit-scrollbar,
+.overflow-y-auto::-webkit-scrollbar,
+.overflow-auto::-webkit-scrollbar,
+.overflow-x-auto::-webkit-scrollbar,
+.overflow-y-scroll::-webkit-scrollbar,
+.overflow-x-scroll::-webkit-scrollbar,
+textarea::-webkit-scrollbar,
+input::-webkit-scrollbar,
+select::-webkit-scrollbar,
+pre::-webkit-scrollbar,
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.agent-scroll::-webkit-scrollbar-track,
+.overflow-y-auto::-webkit-scrollbar-track,
+.overflow-auto::-webkit-scrollbar-track,
+.overflow-x-auto::-webkit-scrollbar-track,
+.overflow-y-scroll::-webkit-scrollbar-track,
+.overflow-x-scroll::-webkit-scrollbar-track,
+textarea::-webkit-scrollbar-track,
+input::-webkit-scrollbar-track,
+select::-webkit-scrollbar-track,
+pre::-webkit-scrollbar-track,
+.scrollbar-thin::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 2px 0;
+}
+
+.agent-scroll::-webkit-scrollbar-thumb,
+.overflow-y-auto::-webkit-scrollbar-thumb,
+.overflow-auto::-webkit-scrollbar-thumb,
+.overflow-x-auto::-webkit-scrollbar-thumb,
+.overflow-y-scroll::-webkit-scrollbar-thumb,
+.overflow-x-scroll::-webkit-scrollbar-thumb,
+textarea::-webkit-scrollbar-thumb,
+input::-webkit-scrollbar-thumb,
+select::-webkit-scrollbar-thumb,
+pre::-webkit-scrollbar-thumb,
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: rgba(14, 92, 75, 0.28);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+  border-radius: 2px;
+}
+
+.agent-scroll::-webkit-scrollbar-thumb:hover,
+.overflow-y-auto::-webkit-scrollbar-thumb:hover,
+.overflow-auto::-webkit-scrollbar-thumb:hover,
+.overflow-x-auto::-webkit-scrollbar-thumb:hover,
+.overflow-y-scroll::-webkit-scrollbar-thumb:hover,
+.overflow-x-scroll::-webkit-scrollbar-thumb:hover,
+textarea::-webkit-scrollbar-thumb:hover,
+input::-webkit-scrollbar-thumb:hover,
+select::-webkit-scrollbar-thumb:hover,
+pre::-webkit-scrollbar-thumb:hover,
+.scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: rgba(14, 92, 75, 0.48);
+  background-clip: padding-box;
+}
+
+html[data-theme="dark"] .agent-scroll,
+html[data-theme="dark"] .overflow-y-auto,
+html[data-theme="dark"] .overflow-auto,
+html[data-theme="dark"] .overflow-x-auto,
+html[data-theme="dark"] .overflow-y-scroll,
+html[data-theme="dark"] .overflow-x-scroll,
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] pre,
+html[data-theme="dark"] .scrollbar-thin {
+  scrollbar-color: rgba(34, 176, 144, 0.35) transparent;
+}
+
+html[data-theme="dark"] .agent-scroll::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .overflow-y-auto::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .overflow-auto::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .overflow-x-auto::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .overflow-y-scroll::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .overflow-x-scroll::-webkit-scrollbar-thumb,
+html[data-theme="dark"] textarea::-webkit-scrollbar-thumb,
+html[data-theme="dark"] input::-webkit-scrollbar-thumb,
+html[data-theme="dark"] select::-webkit-scrollbar-thumb,
+html[data-theme="dark"] pre::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .scrollbar-thin::-webkit-scrollbar-thumb {
+  background: rgba(34, 176, 144, 0.35);
+  background-clip: padding-box;
+}
+
+html[data-theme="dark"] .agent-scroll::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .overflow-y-auto::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .overflow-auto::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .overflow-x-auto::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .overflow-y-scroll::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .overflow-x-scroll::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] textarea::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] input::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] select::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] pre::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .scrollbar-thin::-webkit-scrollbar-thumb:hover {
+  background: rgba(34, 176, 144, 0.55);
+  background-clip: padding-box;
+}
+
+.agent-scroll::-webkit-scrollbar-corner,
+.overflow-y-auto::-webkit-scrollbar-corner,
+.overflow-auto::-webkit-scrollbar-corner,
+.overflow-x-auto::-webkit-scrollbar-corner,
+textarea::-webkit-scrollbar-corner,
+pre::-webkit-scrollbar-corner,
+.scrollbar-thin::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.agent-scroll::-webkit-scrollbar-button,
+.overflow-y-auto::-webkit-scrollbar-button,
+.overflow-auto::-webkit-scrollbar-button,
+.overflow-x-auto::-webkit-scrollbar-button,
+.overflow-y-scroll::-webkit-scrollbar-button,
+.overflow-x-scroll::-webkit-scrollbar-button,
+textarea::-webkit-scrollbar-button,
+input::-webkit-scrollbar-button,
+select::-webkit-scrollbar-button,
+pre::-webkit-scrollbar-button,
+.scrollbar-thin::-webkit-scrollbar-button {
+  display: none;
+  height: 0;
+  width: 0;
+}
+
+@keyframes agent-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.agent-fade-up {
+  animation: agent-fade-up 0.28s ease-out both;
+}
+
+@keyframes agent-pulse-dot {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.agent-typing span {
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+  margin-right: 3px;
+  border-radius: 1px;
+  background: var(--tg-hint);
+  animation: agent-pulse-dot 1s ease-in-out infinite;
+}
+
+.agent-typing span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+
+.agent-typing span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+
+/* Локальная чёрно-белая тема для target.maydi.net (/ads, /ads/audit, /ads/quizzes, /login) */
+.ads-mono-shell {
+  --tg-bg: #f5f5f5;
+  --tg-surface: #ffffff;
+  --tg-text: #0a0a0a;
+  --tg-hint: #666666;
+  --tg-border: #e4e4e7;
+  --tg-input: #ffffff;
+  --tg-button: #0a0a0a;
+  --tg-button-text: #ffffff;
+  --tg-accent: #0a0a0a;
+  --tg-accent-soft: rgba(10, 10, 10, 0.06);
+  --tg-chat: #fafafa;
+  --tg-user-bubble: #0a0a0a;
+  --tg-user-bubble-text: #ffffff;
+  --tg-danger: #0a0a0a;
+  --tg-danger-bg: #f4f4f5;
+  --tg-warn: #27272a;
+  --tg-ok: #0a0a0a;
+  background-color: var(--tg-bg);
+  color: var(--tg-text);
+}
+
+html[data-theme="dark"] .ads-mono-shell,
+html:not([data-theme="light"]) .ads-mono-shell[data-ssr-theme="dark"] {
+  --tg-bg: #09090b;
+  --tg-surface: #111113;
+  --tg-text: #fafafa;
+  --tg-hint: #a1a1aa;
+  --tg-border: #27272a;
+  --tg-input: #141417;
+  --tg-button: #fafafa;
+  --tg-button-text: #09090b;
+  --tg-accent: #ffffff;
+  --tg-accent-soft: rgba(255, 255, 255, 0.08);
+  --tg-chat: #111113;
+  --tg-user-bubble: #fafafa;
+  --tg-user-bubble-text: #09090b;
+  --tg-danger: #fafafa;
+  --tg-danger-bg: #18181b;
+  --tg-warn: #d4d4d8;
+  --tg-ok: #fafafa;
+  background-color: var(--tg-bg);
+  color: var(--tg-text);
+}
+
+body:has(.ads-mono-shell) {
+  background-color: #f5f5f5;
+  background-image: none;
+}
+
+html[data-theme="dark"] body:has(.ads-mono-shell),
+html:not([data-theme="light"]) body:has(.ads-mono-shell[data-ssr-theme="dark"]) {
+  background-color: #09090b;
+  background-image: none;
+}
+
+.ads-mono-shell,
+.ads-mono-shell .overflow-y-auto,
+.ads-mono-shell .overflow-auto,
+.ads-mono-shell .overflow-x-auto,
+.ads-mono-shell .overflow-y-scroll,
+.ads-mono-shell .overflow-x-scroll,
+.ads-mono-shell textarea,
+.ads-mono-shell input,
+.ads-mono-shell select,
+.ads-mono-shell pre {
+  scrollbar-color: rgba(10, 10, 10, 0.24) transparent;
+}
+
+.ads-mono-shell::-webkit-scrollbar-thumb,
+.ads-mono-shell .overflow-y-auto::-webkit-scrollbar-thumb,
+.ads-mono-shell .overflow-auto::-webkit-scrollbar-thumb,
+.ads-mono-shell .overflow-x-auto::-webkit-scrollbar-thumb,
+.ads-mono-shell .overflow-y-scroll::-webkit-scrollbar-thumb,
+.ads-mono-shell .overflow-x-scroll::-webkit-scrollbar-thumb,
+.ads-mono-shell textarea::-webkit-scrollbar-thumb,
+.ads-mono-shell input::-webkit-scrollbar-thumb,
+.ads-mono-shell select::-webkit-scrollbar-thumb,
+.ads-mono-shell pre::-webkit-scrollbar-thumb {
+  background: rgba(10, 10, 10, 0.24);
+  background-clip: padding-box;
+}
+
+.ads-mono-shell::-webkit-scrollbar-thumb:hover,
+.ads-mono-shell .overflow-y-auto::-webkit-scrollbar-thumb:hover,
+.ads-mono-shell .overflow-auto::-webkit-scrollbar-thumb:hover,
+.ads-mono-shell .overflow-x-auto::-webkit-scrollbar-thumb:hover,
+.ads-mono-shell .overflow-y-scroll::-webkit-scrollbar-thumb:hover,
+.ads-mono-shell .overflow-x-scroll::-webkit-scrollbar-thumb:hover,
+.ads-mono-shell textarea::-webkit-scrollbar-thumb:hover,
+.ads-mono-shell input::-webkit-scrollbar-thumb:hover,
+.ads-mono-shell select::-webkit-scrollbar-thumb:hover,
+.ads-mono-shell pre::-webkit-scrollbar-thumb:hover {
+  background: rgba(10, 10, 10, 0.42);
+  background-clip: padding-box;
+}
+
+html[data-theme="dark"] .ads-mono-shell,
+html[data-theme="dark"] .ads-mono-shell .overflow-y-auto,
+html[data-theme="dark"] .ads-mono-shell .overflow-auto,
+html[data-theme="dark"] .ads-mono-shell .overflow-x-auto,
+html[data-theme="dark"] .ads-mono-shell .overflow-y-scroll,
+html[data-theme="dark"] .ads-mono-shell .overflow-x-scroll,
+html[data-theme="dark"] .ads-mono-shell textarea,
+html[data-theme="dark"] .ads-mono-shell input,
+html[data-theme="dark"] .ads-mono-shell select,
+html[data-theme="dark"] .ads-mono-shell pre {
+  scrollbar-color: rgba(250, 250, 250, 0.24) transparent;
+}
+
+html[data-theme="dark"] .ads-mono-shell::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .ads-mono-shell .overflow-y-auto::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .ads-mono-shell .overflow-auto::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .ads-mono-shell .overflow-x-auto::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .ads-mono-shell .overflow-y-scroll::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .ads-mono-shell .overflow-x-scroll::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .ads-mono-shell textarea::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .ads-mono-shell input::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .ads-mono-shell select::-webkit-scrollbar-thumb,
+html[data-theme="dark"] .ads-mono-shell pre::-webkit-scrollbar-thumb {
+  background: rgba(250, 250, 250, 0.24);
+  background-clip: padding-box;
+}
+
+html[data-theme="dark"] .ads-mono-shell::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .ads-mono-shell .overflow-y-auto::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .ads-mono-shell .overflow-auto::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .ads-mono-shell .overflow-x-auto::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .ads-mono-shell .overflow-y-scroll::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .ads-mono-shell .overflow-x-scroll::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .ads-mono-shell textarea::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .ads-mono-shell input::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .ads-mono-shell select::-webkit-scrollbar-thumb:hover,
+html[data-theme="dark"] .ads-mono-shell pre::-webkit-scrollbar-thumb:hover {
+  background: rgba(250, 250, 250, 0.42);
+  background-clip: padding-box;
+}
+
+@media print {
+  html,
+  body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    background-image: none !important;
+  }
+}

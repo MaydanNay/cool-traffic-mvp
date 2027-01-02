@@ -1,0 +1,23 @@
+/* Кабинет «AI-анализ аудио и встреч» (/audio). Основа в catalog.css, ads.css, team.css, audit.css и tool.css. */
+.maudio-new-btn { width: 100%; justify-content: center; }
+.maudio-list { max-height: 68vh; overflow-y: auto; scrollbar-width: thin; }
+.maudio-detail-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.maudio-detail-head > div { min-width: 0; }
+.maudio-rerun { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.maudio-rerun .mcat-input { flex: 1 1 240px; min-width: 0; }
+.maudio-result { position: relative; display: grid; gap: 16px; padding: 18px 50px 18px 18px; border-radius: 14px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.maudio-copy { position: absolute; top: 10px; right: 10px; }
+.maudio-summary { font-size: 14.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); }
+.maudio-block { display: grid; gap: 8px; }
+.maudio-block h3 { font-size: 14px; font-weight: 600; color: var(--text-1); }
+.maudio-block .maudit-points { margin-top: 0; }
+.maudio-tasks { display: grid; gap: 8px; }
+.maudio-tasks li { display: grid; gap: 2px; padding: 10px 12px; border-radius: 10px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); font-size: 14px; }
+.maudio-tasks span { font-size: 12.5px; color: var(--text-2); }
+.maudio-delete { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; background: transparent; box-shadow: none; border-radius: 8px; color: var(--text-3); cursor: pointer; transition: color 150ms ease; }
+.maudio-delete:hover { color: var(--danger); }
+.maudio-transcript-inline { display: grid; gap: 10px; justify-items: start; }
+.maudio-toggle { display: inline-flex; align-items: center; gap: 6px; padding: 2px 0; border: 0; background: transparent; font-size: 13.5px; font-weight: 550; color: var(--accent); cursor: pointer; transition: opacity 150ms ease; }
+.maudio-toggle:hover { opacity: 0.82; }
+.maudio-transcript-box { position: relative; width: 100%; }
+.maudio-transcript { max-height: 360px; overflow: auto; padding: 14px 48px 14px 16px; border-radius: 12px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line); font-family: inherit; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); scrollbar-width: thin; }

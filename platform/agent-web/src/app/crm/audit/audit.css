@@ -1,0 +1,150 @@
+/* AI-аудит продаж и AI-репутация. Палитра и основа в catalog.css и ads.css, меню в sales.css, карточки и таблицы (.mteam-*) в team.css. */
+.maudit { --font-sans: var(--font-medeo), system-ui, -apple-system, "Segoe UI", sans-serif; }
+.maudit-page { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; container-type: inline-size; padding: 24px 24px 56px; scrollbar-width: thin; scrollbar-color: rgb(var(--tint) / 0.2) transparent; }
+.maudit-page:focus-visible { outline: none; }
+.maudit-wrap { display: grid; gap: 16px; width: 100%; max-width: 1120px; margin: 0 auto; }
+.maudit-wrap > * { min-width: 0; }
+.maudit-tab { display: grid; gap: 16px; }
+.maudit-tab > * { min-width: 0; }
+.maudit-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 24px; margin-bottom: 6px; }
+.maudit-head > div:first-child { flex: 1 1 320px; min-width: 0; }
+.maudit-head h1 { font-size: 26px; line-height: 1.15; }
+.maudit-head p { margin-top: 6px; max-width: 64ch; font-size: 14.5px; color: var(--text-2); }
+.mads.maudit .mcat-tabs { width: fit-content; max-width: 100%; margin: 0; padding: 3px; overflow-x: auto; scrollbar-width: none; }
+.maudit .mcat-tab { display: inline-flex; flex-shrink: 0; align-items: center; gap: 7px; min-height: 36px; white-space: nowrap; }
+.maudit .mcat-input { min-height: 42px; padding-block: 8px; font-size: 14px; color-scheme: inherit; }
+.maudit .mcat-input:disabled { opacity: 0.65; }
+.maudit .mcat-label { margin-bottom: 6px; }
+.maudit .mteam-card .mads-select > button { min-height: 42px; font-size: 14px; }
+.maudit .magent-dialog .mads-select > button { min-height: 42px; border-color: var(--line); background: var(--field); font-size: 14px; font-weight: 400; }
+.maudit .mteam-stats { margin-top: 0; }
+.maudit-section { display: grid; gap: 12px; }
+.maudit-section h2 { font-size: 17px; line-height: 1.3; }
+.maudit h3 { font-size: 15px; line-height: 1.3; }
+
+.maudit-notes { position: sticky; top: 0; z-index: 30; display: grid; gap: 8px; }
+.maudit-notes .mads-note { padding-right: 50px; background: var(--field); }
+.maudit-notes .mads-note--error { background: var(--danger-solid); }
+.maudit-notes > button { position: absolute; top: 3px; right: 4px; display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; color: var(--text-2); }
+.maudit-notes > button:hover { color: var(--text-1); }
+
+/* ---------- Формы ---------- */
+.maudit-stack { display: grid; gap: 16px; }
+.maudit-stack > * { min-width: 0; }
+.maudit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); align-items: end; gap: 14px; }
+.maudit-fields > * { min-width: 0; }
+.maudit-fields--wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.maudit-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.maudit-row--between { justify-content: space-between; }
+.maudit-line { display: flex; gap: 8px; }
+.maudit-line > .mcat-input { flex: 1; min-width: 0; }
+.maudit-line > .mcat-btn { min-height: 42px; }
+.maudit-hint { font-size: 13px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
+.maudit-hint.is-warn { color: var(--accent); }
+.maudit-block { display: grid; gap: 14px; padding-top: 18px; border-top: 1px solid var(--line); }
+.maudit-block > * { min-width: 0; }
+.maudit-code { max-height: 320px; overflow: auto; padding: 14px; border-radius: 12px; background: var(--canvas); font-family: var(--font-plex-mono), Menlo, monospace; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
+.maudit-secret { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); font-size: 14px; }
+.maudit-secret > div { flex: 1 1 220px; min-width: 0; }
+.maudit-secret code { display: block; margin-top: 3px; font-family: var(--font-plex-mono), Menlo, monospace; font-size: 13px; overflow-wrap: anywhere; color: var(--accent); }
+.maudit-file { position: relative; display: flex; align-items: center; gap: 12px; min-height: 64px; padding: 12px 16px; border: 1px dashed var(--line-strong); border-radius: 12px; background: var(--canvas); font-size: 14px; color: var(--text-2); cursor: pointer; }
+.maudit-file svg { flex-shrink: 0; color: var(--accent); }
+.maudit-file span { min-width: 0; overflow-wrap: anywhere; }
+.maudit-file[data-picked="true"] { color: var(--text-1); }
+.maudit-file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.maudit-file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: hover) { .maudit-file:hover { border-color: var(--accent); } }
+
+/* Раскрывающиеся настройки */
+.maudit-fold { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.maudit-fold__btn { display: flex; flex: 1 1 260px; align-items: center; gap: 12px; min-height: 40px; font-size: 16px; font-weight: 600; text-align: left; letter-spacing: -0.02em; }
+.maudit-fold__btn > span { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.maudit-fold__btn > svg { flex-shrink: 0; color: var(--text-2); transition: transform 150ms ease; }
+.maudit-fold__btn[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
+.maudit-fold__btn .mteam-tag { letter-spacing: 0; font-weight: 400; }
+
+/* ---------- Оценки ---------- */
+.maudit .is-ok { color: var(--tg-ok); }
+.maudit .is-mid { color: var(--accent); }
+.maudit .is-bad { color: var(--danger); }
+.maudit-tag--ok { background: rgba(169, 216, 184, 0.12); }
+.maudit .mteam-tag { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.maudit .mteam-table tbody th { overflow-wrap: anywhere; }
+.maudit-chats table { min-width: 860px; }
+.maudit-chats td { overflow-wrap: anywhere; }
+.maudit-chats a { font-weight: 550; white-space: nowrap; color: var(--accent); }
+.maudit-chats a:hover { text-decoration: underline; }
+.maudit-chats td:nth-child(5) { min-width: 170px; }
+.maudit-chats td:last-child { min-width: 300px; }
+.maudit-chats li { margin-top: 4px; padding-left: 14px; font-size: 13px; color: var(--text-2); }
+.maudit-chats li::before { content: "–"; float: left; margin-left: -14px; }
+
+/* ---------- Звонки: список и разбор ---------- */
+.maudit-calls { display: grid; gap: 16px; }
+.maudit-calls > * { min-width: 0; }
+.maudit-calls[aria-busy="true"], .maudit-list[aria-busy="true"] { opacity: 0.6; }
+.maudit-calls__list { display: grid; align-content: start; gap: 10px; }
+.maudit-calls__scroll { display: grid; gap: 8px; max-height: 330px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgb(var(--tint) / 0.2) transparent; }
+.maudit-call { display: grid; gap: 6px; width: 100%; min-width: 0; padding: 13px 14px; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); text-align: left; transition: background-color 150ms ease; }
+.maudit-call[aria-pressed="true"] { background: var(--field); box-shadow: inset 0 0 0 1px var(--accent); }
+@media (hover: hover) { .maudit-call:hover { background: var(--field); } }
+.maudit-call__top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.maudit-call__top strong { min-width: 0; font-size: 14.5px; font-weight: 550; line-height: 1.35; overflow-wrap: anywhere; }
+.maudit-call__top b { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.maudit-call__meta { font-size: 13px; overflow-wrap: anywhere; color: var(--text-2); }
+.maudit-detail { display: grid; align-content: start; gap: 24px; scroll-margin-top: 12px; }
+.maudit-detail:focus-visible { outline: none; }
+.maudit-detail > * { min-width: 0; }
+.maudit-detail h2 { overflow-wrap: anywhere; }
+.maudit-score { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.maudit-text { margin-top: 6px; font-size: 14.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.maudit-points { display: grid; gap: 6px; margin-top: 10px; font-size: 14px; color: var(--text-2); }
+.maudit-points li { padding-left: 16px; overflow-wrap: anywhere; }
+.maudit-points li::before { content: "–"; float: left; margin-left: -16px; color: var(--accent); }
+.maudit-checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 8px; margin-top: 12px; }
+.maudit-check { min-width: 0; padding: 12px 14px; border-radius: 12px; background: var(--card); font-size: 14px; }
+.maudit-check > div { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.maudit-check > div > span { display: inline-flex; flex-shrink: 0; align-items: center; gap: 5px; font-size: 13px; }
+.maudit-check strong { min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
+.maudit-check p { margin-top: 5px; font-size: 13.5px; overflow-wrap: anywhere; color: var(--text-2); }
+.maudit-mistakes { display: grid; gap: 8px; margin-top: 12px; }
+.maudit-mistakes dl { display: grid; gap: 10px; padding: 14px; border-radius: 12px; background: var(--card); font-size: 14px; }
+.maudit-mistakes dt { font-size: 13px; color: var(--text-2); }
+.maudit-mistakes dd { margin-top: 2px; overflow-wrap: anywhere; }
+.maudit-talk { display: grid; gap: 12px; max-height: 380px; margin-top: 12px; padding: 16px; overflow-y: auto; border-radius: 12px; background: var(--canvas); font-size: 14px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; scrollbar-width: thin; scrollbar-color: rgb(var(--tint) / 0.2) transparent; }
+.maudit-talk b { display: block; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.maudit-talk [data-who="manager"] b { color: var(--accent); }
+@container (min-width: 860px) {
+  .maudit-calls { grid-template-columns: 310px 1fr; align-items: start; }
+  .maudit-calls__scroll { max-height: 640px; }
+}
+
+/* ---------- Отзывы ---------- */
+.maudit-list { display: grid; gap: 12px; }
+.maudit-review { display: grid; gap: 14px; }
+.maudit-review > * { min-width: 0; }
+.maudit-review__title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; min-width: 0; }
+.maudit-review__title strong { font-size: 15px; font-weight: 550; overflow-wrap: anywhere; }
+.maudit-stars { display: inline-flex; align-items: center; gap: 4px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.maudit-stars svg { fill: var(--accent); color: var(--accent); }
+.maudit-quotes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 10px; }
+.maudit-quotes > div { min-width: 0; padding: 14px; border-radius: 12px; background: var(--card); }
+.maudit-quotes .maudit-row { min-height: 34px; }
+.maudit-quotes p { margin-top: 6px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.maudit .mcat-btn--sm { min-height: 34px; padding: 0 12px; font-size: 13px; }
+.maudit-ghost { color: var(--text-2); }
+.maudit-ghost:hover { background: rgb(var(--tint) / 0.08); color: var(--danger); }
+.maudit-resolve { display: flex; flex-wrap: wrap; gap: 8px; }
+.maudit-resolve .mcat-input { flex: 1 1 260px; width: auto; min-width: 0; }
+.maudit-resolve .mcat-btn { min-height: 42px; }
+.maudit-link { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; font-size: 14px; font-weight: 550; color: var(--accent); }
+.maudit-link:hover { text-decoration: underline; }
+
+.maudit-off { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 40px 20px; text-align: center; }
+
+@media (max-width: 767px) {
+  .maudit-page { padding: 18px 14px 40px; }
+  .maudit-head h1 { font-size: 23px; }
+  .maudit .mcat-input { font-size: 16px; }
+  .maudit .mcat-btn--sm { min-height: 40px; }
+}

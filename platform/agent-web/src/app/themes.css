@@ -1,0 +1,170 @@
+/*
+ * Цвета поверх палитры catalog.css: синий бренд клиента (CLIENT_BRAND_COLOR=blue)
+ * и единая светлая тема «День» / тёмная тема «Ночь» (`html[data-theme]`, cookie `maydi_theme`).
+ */
+html[data-accent="blue"]:not([data-theme="light"]) .mcat:not(.mads--light) {
+  --canvas: #151618;
+  --panel: #1d1e21;
+  --card: #26282c;
+  --field: #303338;
+  --text-1: #f0f1f2;
+  --text-2: #bcbec2;
+  --text-3: #a3a6ab;
+  --accent: #94b9ff;
+  --accent-rgb: 148 185 255;
+  --accent-fill: #2f6bea;
+  --accent-hover: #2a60d4;
+  --accent-ink: #ffffff;
+  --ramp-1: #b9d2ff;
+  --ramp-2: #8db4fb;
+  --ramp-3: #6393f2;
+  --ramp-4: #3f74dd;
+  --ramp-5: #2d56ad;
+}
+html[data-accent="blue"]:not([data-theme="light"]) .msales {
+  --tg-user-bubble: #26334d;
+  --tg-user-bubble-text: #eaf0fb;
+}
+
+html[data-theme="light"] .mcat,
+.mads.mads--light {
+  --canvas: #efeeec;
+  --panel: #ffffff;
+  --card: #f6f5f3;
+  --field: #f3f2f0;
+  --text-1: #1f1f21;
+  --text-2: #55555a;
+  --text-3: #67676c;
+  --tint: 0 0 0;
+  --line: rgb(0 0 0 / 0.1);
+  --line-strong: rgb(0 0 0 / 0.2);
+  --accent: #a34a12;
+  --accent-rgb: 163 74 18;
+  --accent-fill: #ffb886;
+  --accent-hover: #ffa869;
+  --danger: #a62b1c;
+  --danger-rgb: 166 43 28;
+  --danger-solid: #fcebe8;
+  --tg-ok: #1d6b3a;
+  --ramp-1: #f0ab7b;
+  --ramp-2: #dd8a4d;
+  --ramp-3: #c06f33;
+  --ramp-4: #9c5423;
+  --ramp-5: #753c15;
+  color-scheme: light;
+}
+html[data-accent="blue"][data-theme="light"] .mcat,
+html[data-accent="blue"] .mads.mads--light {
+  --canvas: #e8e8e6;
+  --accent: #1f4fbd;
+  --accent-rgb: 31 79 189;
+  --accent-fill: #2459cf;
+  --accent-hover: #1d4cb5;
+  --accent-ink: #ffffff;
+  --ramp-1: #8db4fb;
+  --ramp-2: #6393f2;
+  --ramp-3: #3f74dd;
+  --ramp-4: #2a58bf;
+  --ramp-5: #1f4292;
+}
+
+/* Аккуратные поверхности и тени в светлой теме */
+html[data-theme="light"] .msales {
+  --tg-user-bubble: #faece2;
+  --tg-user-bubble-text: #2a1a10;
+  --tg-ok: #1d6b3a;
+}
+html[data-accent="blue"][data-theme="light"] .msales {
+  --tg-user-bubble: #e6eefc;
+  --tg-user-bubble-text: #15233d;
+}
+html[data-theme="light"] :is(.mcrm-scrim, .mteam-scrim) {
+  background: rgb(20 20 22 / 0.42);
+}
+html[data-theme="light"] .mcrm-drawer {
+  box-shadow: -12px 0 36px -12px rgb(0 0 0 / 0.16);
+}
+html[data-theme="light"] .mteam-card .mcat-tabs {
+  background: var(--field);
+}
+html[data-theme="light"] :is(.msales-list__notice, .maudit-tag--ok) {
+  background: rgb(29 107 58 / 0.11);
+}
+html[data-theme="light"] .magent-pre__copy[data-copied="true"] {
+  border-color: rgb(29 107 58 / 0.35);
+}
+html[data-theme="light"] .mcat-header::before {
+  background: linear-gradient(var(--canvas) 70%, transparent);
+}
+html[data-theme="light"] .mcat-tray__bar {
+  background: var(--panel);
+  box-shadow: 0 0 0 1px var(--line-strong), 0 14px 34px -12px rgb(0 0 0 / 0.18);
+}
+html[data-theme="light"] :is(.mhub-login, .magent-dialog, .mteam-dialog, .mcrm-dialog) {
+  box-shadow: 0 0 0 1px var(--line-strong), 0 16px 40px -12px rgb(0 0 0 / 0.18);
+}
+html[data-theme="light"] :is(.msales-menu, .mads .mads-select > div, .mads-period__panel, .mana-period__panel) {
+  background: var(--panel);
+  box-shadow: 0 16px 40px -12px rgb(0 0 0 / 0.18);
+}
+html[data-theme="light"] .mcat-dialog::backdrop {
+  background: rgb(20 20 22 / 0.42);
+}
+html[data-theme="light"] .mcp-int-badge[data-state="connected"] {
+  color: #15803d;
+}
+html[data-theme="light"] .mcp-int-badge[data-state="partial"] {
+  color: #b45309;
+}
+
+/* Белый лист отчёта и страницы квиза */
+html[data-accent="blue"] :is(.mpaper, .mpub) {
+  --orange: #1f4fbd;
+  --orange-soft: #e6eefc;
+  --pub-fill: #2459cf;
+  --pub-hover: #1d4cb5;
+  --pub-ink: #ffffff;
+  --pub-bar: #6393f2;
+}
+
+.mcat-logo__img {
+  display: block;
+  width: auto;
+  max-width: 150px;
+  height: 26px;
+  object-fit: contain;
+  object-position: left;
+}
+
+.mads-header__side {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.mcat-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.mads-theme {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  color: var(--text-2);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+html:not([data-theme="light"]) .mads-theme svg:last-child,
+html[data-theme="light"] .mads-theme svg:first-child {
+  display: none;
+}
+@media (hover: hover) {
+  .mads-theme:hover {
+    background: rgb(var(--tint) / 0.08);
+    color: var(--text-1);
+  }
+}

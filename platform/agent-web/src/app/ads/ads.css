@@ -1,0 +1,337 @@
+/* Раздел рекламы (/ads). Основа и палитра в catalog.css, здесь только то, чего нет в каталоге. */
+.mads {
+  /* Общие компоненты консоли (списки, выход) берут цвета отсюда. */
+  --tg-bg: var(--canvas);
+  --tg-surface: var(--panel);
+  --tg-input: var(--field);
+  --tg-text: var(--text-1);
+  --tg-hint: var(--text-2);
+  --tg-border: rgb(var(--tint) / 0.13);
+  --tg-button: var(--accent-fill);
+  --tg-button-text: var(--accent-ink);
+  --tg-accent: var(--accent);
+  --tg-accent-soft: rgb(var(--accent-rgb) / 0.12);
+  --tg-danger: var(--danger);
+  /* Чуть крупнее обычной консоли: светлый текст на тёмном мельчить нельзя. */
+  --text-xs: 0.8125rem;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  background-image: radial-gradient(rgb(var(--tint) / 0.055) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.mads .mcat-btn { min-height: 40px; padding: 0 15px; font-size: 13.5px; }
+.mads .mcat-btn--sm { min-height: 32px; padding: 0 11px; font-size: 13px; }
+.mads .mcat-btn:disabled { cursor: not-allowed; }
+.mads a.mcat-btn { text-decoration: none; }
+.mads-main { padding-block: 26px 64px; }
+
+/* ---------- Шапка раздела ---------- */
+.mads-header { z-index: 40; }
+.mads-header .mcat-header__bar { max-width: 1160px; padding-right: 10px; }
+.mads-nav { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.mads-nav::-webkit-scrollbar { display: none; }
+.mads-nav a { flex-shrink: 0; padding: 9px 13px; border-radius: 9px; font-size: 13.5px; font-weight: 500; color: var(--text-2); transition: background-color 150ms ease, color 150ms ease; }
+.mads-nav a:hover { color: var(--text-1); }
+.mads-nav a:focus-visible { outline-offset: -2px; }
+.mads-nav a[aria-current="page"] { background: rgb(var(--tint) / 0.09); color: var(--text-1); }
+.mads-header button:hover { background-color: rgb(var(--tint) / 0.08); }
+@media (max-width: 599px) {
+  .mads-header .mcat-header__bar { flex-wrap: wrap; gap: 0 12px; padding: 6px 8px 6px 14px; }
+  .mads-nav { order: 1; width: 100%; margin-left: -8px; }
+}
+
+/* ---------- Левое меню на ПК, на узком экране шапка ---------- */
+.mads-side { display: none; }
+@media (min-width: 1000px) {
+  .mads-side { position: sticky; top: 0; z-index: 40; display: flex; flex-direction: column; flex-shrink: 0; width: 240px; height: 100dvh; padding: 14px 12px; border-right: 1px solid var(--line); background: var(--canvas); }
+  .mads-side[data-collapsed="true"] { width: 64px; }
+  .mads-side--fixed { position: fixed; inset: 0 auto 0 0; }
+  .mads:has(.mads-side--fixed) { padding-left: 240px; }
+  .mads:has(.mads-side--fixed[data-collapsed="true"]) { padding-left: 64px; }
+  .mads-side--fixed + .mads-header { display: none; }
+}
+.mads-side__top { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding-left: 10px; }
+.mads-side nav { display: grid; gap: 2px; margin-top: 14px; }
+.mads-side__toggle { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 10px; color: var(--text-2); cursor: pointer; }
+.mads-side__item { position: relative; display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 0 11px; border-radius: 10px; font-size: 14px; font-weight: 500; text-align: left; color: var(--text-2); cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+.mads-side__item span { min-width: 0; }
+.mads-side__item small { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+.mads-side__item[aria-current="page"] { background: rgb(var(--tint) / 0.09); color: var(--text-1); }
+.mads-side__item[aria-current="page"] svg { color: var(--accent); }
+.mads-side :focus-visible { outline-offset: -2px; }
+@media (hover: hover) { .mads-side :is(.mads-side__item, .mads-side__toggle):not([aria-current]):hover { background: rgb(var(--tint) / 0.05); color: var(--text-1); } }
+.mads-side__foot { display: flex; margin-top: auto; padding: 4px; }
+.mads-side__foot button { border-radius: 8px; }
+.mads-side[data-collapsed="true"] .mads-side__top { padding-left: 0; }
+.mads-side[data-collapsed="true"] small { position: absolute; top: 3px; right: 3px; min-width: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent-fill); font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; color: var(--accent-ink); }
+/* Меню забирает 240px: колонки, рассчитанные на всю ширину окна, включаются позже */
+@media (min-width: 1000px) and (max-width: 1239px) {
+  .mads:has(.mads-side--fixed[data-collapsed="false"]) :is(.mads-split, .mtool, .msand) { grid-template-columns: minmax(0, 1fr); }
+  .mads:has(.mads-side--fixed[data-collapsed="false"]) .mads-tasks { grid-template-columns: 1fr 1fr; }
+  .mads:has(.mads-side--fixed[data-collapsed="false"]) .mads-task:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+@media (min-width: 1180px) and (max-width: 1419px) {
+  .mads:has(.mads-side--fixed[data-collapsed="false"]) .mads-summary { grid-template-columns: 1fr 1fr; }
+  .mads:has(.mads-side--fixed[data-collapsed="false"]) .mads-tiles { grid-column: 1 / -1; }
+}
+
+.mads-title { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px 24px; }
+.mads-title h1 { font-size: clamp(26px, 3vw, 34px); line-height: 1.12; }
+.mads-title p { margin-top: 6px; font-size: 14px; color: var(--text-2); }
+.mads-title__side { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.mads-link { padding: 9px 4px; font-size: 13.5px; color: var(--text-2); }
+.mads-link:hover { color: var(--accent); }
+.mads-title .mads-select { width: 230px; }
+@media (max-width: 599px) { .mads-title__side { width: 100%; } .mads-title .mads-select { flex: 1; width: auto; min-width: 0; } }
+
+/* Выпадающий список StyledDropdown */
+.mads .mads-select > button { min-height: 40px; border-radius: 10px; padding-inline: 13px; background: var(--panel); font-size: 13.5px; }
+.mads .mads-select > div { overflow: hidden auto; border-radius: 12px; background: var(--field); box-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.7); }
+.mads .mads-select > div > button { font-size: 13.5px; }
+.mads .mads-select > div > button:not(.font-medium):hover { background: rgb(var(--tint) / 0.08); }
+
+.mads .mcat-tabs { margin-top: 22px; width: fit-content; }
+.mads-body { display: grid; gap: 34px; margin-top: 28px; }
+.mads-body > * { min-width: 0; }
+.mads-h { margin-bottom: 14px; font-size: 18px; line-height: 1.25; }
+.mads-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; margin-bottom: 14px; }
+.mads-row .mads-h { margin: 0; }
+.mads-row__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- Сообщения ---------- */
+.mads-note { display: flex; gap: 10px; padding: 12px 14px; border-radius: 12px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 14px; line-height: 1.45; color: var(--text-1); overflow-wrap: anywhere; }
+.mads-note > svg { flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+.mads-note code { font-family: var(--font-plex-mono), monospace; font-size: 0.92em; color: var(--accent); }
+.mads-note--error { background: rgb(var(--danger-rgb) / 0.1); box-shadow: inset 0 0 0 1px rgb(var(--danger-rgb) / 0.35); }
+.mads .mads-note--error > svg, .mads .mads-danger { color: var(--danger); }
+.mads-notes { display: grid; gap: 8px; margin-top: 20px; }
+.mads-notes:empty { display: none; }
+
+/* ---------- Задачи ---------- */
+.mads-tasks { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--line); }
+.mads-task { display: grid; grid-template-columns: 22px 1fr; align-content: start; gap: 4px 12px; padding: 18px; background: var(--panel); text-align: left; cursor: pointer; transition: background-color 150ms ease; }
+.mads-task svg { grid-row: 1 / span 2; margin-top: 1px; color: var(--accent); }
+.mads-task strong { font-size: 14.5px; font-weight: 600; line-height: 1.3; }
+.mads-task span { font-size: 13px; color: var(--text-3); }
+.mads-task:focus-visible { outline-offset: -3px; }
+.mads-task:disabled { cursor: not-allowed; }
+.mads-task:disabled:not([aria-busy="true"]) > * { opacity: 0.5; }
+@media (hover: hover) { .mads-task:hover:not(:disabled) { background: var(--card); } }
+@media (min-width: 560px) { .mads-tasks { grid-template-columns: 1fr 1fr; } .mads-task:last-child:nth-child(odd) { grid-column: 1 / -1; } }
+@media (min-width: 1000px) {
+  .mads-tasks { grid-template-columns: repeat(5, 1fr); }
+  .mads-task { grid-template-columns: 1fr; }
+  .mads-task svg { grid-row: auto; margin-bottom: 12px; }
+  .mads-task:last-child:nth-child(odd) { grid-column: auto; }
+}
+.mads-spin { animation: mads-spin 0.9s linear infinite; }
+@keyframes mads-spin { to { transform: rotate(1turn); } }
+
+/* ---------- Проекты ---------- */
+.mads-projects { display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); }
+.mads-card { min-width: 0; padding: 20px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.mads-card__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.mads-card h3 { font-size: 16.5px; line-height: 1.25; overflow-wrap: anywhere; }
+.mads-card dl { display: grid; gap: 7px; margin-top: 16px; font-size: 13.5px; }
+.mads-card dl > div { display: flex; justify-content: space-between; gap: 16px; }
+.mads-card dt { flex-shrink: 0; color: var(--text-3); }
+.mads-card dd { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+.mads-features { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 16px; font-size: 12.5px; }
+.mads-features li { padding: 4px 9px; border-radius: 7px; background: var(--accent-soft); color: var(--accent); }
+.mads-features li.is-off { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--text-3); text-decoration: line-through; }
+
+.mads-status { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; font-size: 13px; white-space: nowrap; color: var(--text-2); }
+.mads-status svg { color: var(--accent); }
+.mads-status--error, .mads-status--error svg { color: var(--danger); }
+.mads-status--off, .mads-status--off svg { color: var(--text-3); }
+
+/* ---------- Таблицы ---------- */
+.mads-table { overflow-x: auto; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); scrollbar-width: thin; scrollbar-color: rgb(var(--tint) / 0.2) transparent; }
+.mads-table table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.mads-table th { padding: 13px 14px; font-size: 13px; font-weight: 400; text-align: left; white-space: nowrap; color: var(--text-3); }
+.mads-table td { padding: 13px 14px; border-top: 1px solid var(--line); vertical-align: top; color: var(--text-2); }
+.mads-table :is(th, td):first-child { padding-left: 20px; }
+.mads-table :is(th, td):last-child { padding-right: 20px; }
+.mads-table td strong { font-weight: 550; color: var(--text-1); }
+.mads-table td small { display: block; margin-top: 2px; font-size: 13px; color: var(--text-3); }
+.mads-table .is-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mads-table .is-good { color: var(--accent); }
+.mads-table--wide table { min-width: 980px; }
+.mads-clip { max-width: 270px; }
+.mads-empty { padding: 34px 20px; text-align: center; font-size: 14px; color: var(--text-2); }
+.mads-empty .mcat-btn { margin-top: 14px; }
+@media (max-width: 599px) {
+  .mads-runs table, .mads-runs tbody { display: block; }
+  .mads-runs thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .mads-runs tr { display: grid; grid-template-columns: 1fr auto; gap: 3px 14px; padding: 13px 16px; }
+  .mads-runs tr + tr { border-top: 1px solid var(--line); }
+  .mads-runs .mads-table td, .mads-runs td { padding: 0 !important; border: 0; }
+  .mads-runs td:nth-child(2), .mads-runs td:nth-child(4) { font-size: 13px; color: var(--text-3); }
+  .mads-runs td:nth-child(3) { grid-area: 1 / 2; }
+  .mads-runs td:nth-child(4) { text-align: right; }
+}
+
+.mads-skeleton { height: 132px; border-radius: 16px; background: var(--panel); animation: mads-pulse 1.4s ease-in-out infinite alternate; }
+@keyframes mads-pulse { to { opacity: 0.45; } }
+
+/* ---------- Кампании ---------- */
+.mads-wide { max-width: 1560px; }
+.mads:has(.mads-wide) .mcat-header__bar { max-width: 1480px; }
+.mads-title .mads-select--period { width: auto; min-width: 170px; }
+.mads-period__panel { position: absolute; right: 0; z-index: 50; margin-top: 4px; width: 268px; max-height: 75vh; overflow-y: auto; padding: 6px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--field); box-shadow: 0 18px 44px -10px rgba(0, 0, 0, 0.7); }
+.mads .mads-period__panel .mads-period__opt { display: flex; width: 100%; align-items: center; justify-content: space-between; padding: 8px 10px; border-radius: 8px; font-size: 13.5px; text-align: left; color: var(--text-1); }
+.mads .mads-period__panel .mads-period__opt:hover { background: rgb(var(--tint) / 0.08); }
+.mads .mads-period__panel .mads-period__opt[aria-selected="true"] { background: var(--accent-fill); font-weight: 500; color: var(--accent-ink); }
+.mads-period__custom { display: grid; gap: 8px; margin-top: 6px; padding: 8px 6px 4px; border-top: 1px solid var(--line); }
+.mads-period__custom label { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+.mads-period__custom .mcat-input { min-height: 36px; padding: 4px 10px; font-size: 13px; color-scheme: inherit; }
+@media (max-width: 599px) { .mads-period__panel { left: 0; right: auto; } }
+.mads-report { gap: 28px; transition: opacity 150ms ease; }
+.mads-report[aria-busy="true"] { opacity: 0.55; }
+.mads-report .mcat-tabs { margin-top: 0; }
+.mads-summary { display: grid; gap: 14px; }
+.mads-summary > * { min-width: 0; }
+.mads-summary h2 { font-size: 15px; font-weight: 500; letter-spacing: 0; color: var(--text-2); }
+@media (min-width: 760px) { .mads-summary { grid-template-columns: 1fr 1fr; } .mads-tiles { grid-column: 1 / -1; } }
+@media (min-width: 1180px) { .mads-summary { grid-template-columns: 1.15fr 1fr 1.35fr; } .mads-tiles { grid-column: auto; } }
+
+.mads-funnel { display: flex; flex-direction: column; }
+.mads-funnel ol { display: grid; flex: 1; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-top: 14px; }
+.mads-funnel li { display: flex; flex-direction: column; min-width: 0; text-align: center; font-size: 13px; color: var(--text-2); }
+.mads-funnel strong { font-size: 15px; font-weight: 600; white-space: nowrap; letter-spacing: -0.02em; color: var(--text-1); }
+.mads-funnel small { font-size: 13px; color: var(--text-3); }
+.mads-funnel__bar { display: flex; flex: 1; align-items: flex-end; min-height: 120px; margin: 8px 0; border-bottom: 1px solid var(--line-strong); }
+.mads-funnel__bar i { width: 100%; border-radius: 6px 6px 0 0; transition: height 300ms var(--ease); }
+.mads-funnel li:nth-child(1) i { background: var(--ramp-1); }
+.mads-funnel li:nth-child(2) i { background: var(--ramp-2); }
+.mads-funnel li:nth-child(3) i { background: var(--ramp-3); }
+.mads-funnel li:nth-child(4) i { background: var(--ramp-4); }
+.mads-funnel li:nth-child(5) i { background: var(--ramp-5); }
+
+.mads-roas { display: flex; flex-direction: column; }
+.mads-roas__fan { position: relative; flex: 1; width: 100%; max-width: 290px; margin: 6px auto 0; }
+.mads-roas__fan svg { display: block; width: 100%; }
+.mads-roas__track { fill: rgb(var(--accent-rgb) / 0.14); }
+.mads-roas__fill { fill: var(--accent); }
+html[data-theme="light"] .mads-roas__fill,
+.mads--light .mads-roas__fill { fill: var(--ramp-2); }
+.mads-roas__fan strong { position: absolute; inset: auto 0 0; text-align: center; font-size: 30px; font-weight: 600; line-height: 1.1; letter-spacing: -0.03em; }
+.mads-roas dl { grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 12px; }
+.mads-roas dl > div { display: block; }
+.mads-roas dd { margin-top: 2px; font-weight: 550; text-align: left; white-space: nowrap; }
+
+.mads-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+@media (min-width: 560px) { .mads-tiles { grid-template-columns: repeat(3, 1fr); } }
+.mads-tiles > div { display: flex; flex-direction: column; justify-content: space-between; gap: 18px; min-width: 0; padding: 18px; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.mads-tiles dt { font-size: 14px; line-height: 1.3; color: var(--text-2); }
+.mads-tiles dd { font-size: clamp(20px, 1.7vw, 25px); font-weight: 600; line-height: 1.1; letter-spacing: -0.03em; white-space: nowrap; }
+
+.mads-filter { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; min-height: 40px; padding: 0 12px; border-radius: 10px; background: var(--accent-soft); font-size: 13.5px; color: var(--accent); cursor: pointer; }
+.mads-filter span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mads-filter svg { flex-shrink: 0; }
+/* Рамка, а не тень: закреплённый первый столбец закрыл бы тень */
+.mads-ads { border: 1px solid var(--line); box-shadow: none; }
+.mads-ads td, .mads-ads tbody th { white-space: nowrap; }
+.mads-ads thead button { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.mads-ads thead button:hover, .mads-ads th[aria-sort] { color: var(--text-1); }
+.mads-ads th[aria-sort] svg { color: var(--accent); }
+.mads-ads :is(thead, tbody) th:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); }
+.mads-ads tbody th { width: 280px; min-width: 210px; max-width: 280px; border-top: 1px solid var(--line); font-size: 14px; font-weight: 550; vertical-align: top; white-space: normal; overflow-wrap: anywhere; color: var(--text-1); }
+.mads-ads tbody th button { text-align: left; cursor: pointer; }
+.mads-ads tbody th button:hover { color: var(--accent); }
+.mads-ads tbody th small { display: block; margin-top: 2px; font-size: 13px; font-weight: 400; color: var(--text-3); }
+.mads-ads .is-strong { color: var(--text-1); }
+.mads-foot { margin-top: 14px; font-size: 13.5px; color: var(--text-3); }
+@media (max-width: 599px) {
+  .mads-title .mads-select--period { flex: 0 1 132px; }
+  .mads-funnel ol { gap: 4px; }
+  .mads-ads tbody th { width: 150px; min-width: 150px; max-width: 150px; }
+}
+
+@media (max-width: 359px) { .mads-funnel li { font-size: 12px; } .mads-funnel strong { font-size: 12.5px; } .mads-title .mads-select--period { flex-basis: 108px; } }
+
+/* ---------- Пульт: показатели, запуск за дату, результат, настройки ---------- */
+.mads-stats { display: grid; gap: 1px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--line); }
+.mads-stats > div { padding: 16px 18px; background: var(--panel); }
+.mads-stats dt { font-size: 13.5px; color: var(--text-2); }
+.mads-stats dd { margin-top: 4px; font-size: 21px; font-weight: 600; line-height: 1.2; letter-spacing: -0.025em; }
+.mads-stats small { display: block; margin-top: 5px; font-size: 12.5px; color: var(--text-3); }
+@media (min-width: 600px) { .mads-stats { grid-template-columns: repeat(2, 1fr); } }
+@media (min-width: 1000px) { .mads-stats { grid-template-columns: repeat(4, 1fr); } }
+.mads-task strong ~ span { grid-column: 2; }
+@media (min-width: 1000px) { .mads-task strong ~ span { grid-column: auto; } }
+.mads-date { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 14px; font-size: 14px; color: var(--text-2); }
+.mads-date > span { margin-right: 4px; }
+.mads-date .mads-select { width: 200px; }
+.mads-date .mcat-input { width: 160px; min-height: 40px; padding-block: 6px; font-size: 14px; background: var(--panel); }
+@media (max-width: 599px) { .mads-date > span { width: 100%; } .mads-date .mads-select { flex: 1 1 100%; } .mads-date .mcat-input { flex: 1; width: auto; } }
+.mads-runs td button { padding: 0; text-align: left; cursor: pointer; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 4px; }
+@media (hover: hover) { .mads-runs td button:hover strong { color: var(--accent); } }
+.mads-result { display: grid; gap: 16px; scroll-margin: 90px 0 20px; }
+.mads-result > * { min-width: 0; }
+.mads-result:focus { outline: none; }
+.mads-result .mads-h { margin: 5px 0 0; }
+.mads-result__side { display: flex; flex-shrink: 0; align-items: center; gap: 8px; }
+.mads-result__block { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 14px; color: var(--text-2); }
+.mads-result__block > * { min-width: 0; }
+.mads-result__block h3 { font-size: 15px; color: var(--text-1); }
+.mads-result__block pre { font-family: inherit; font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); }
+.mads-result .mads-table { background: none; }
+.mads-json { border-top: 1px solid var(--line); padding-top: 12px; font-size: 13.5px; color: var(--text-2); }
+.mads-json summary { cursor: pointer; width: fit-content; }
+.mads-json summary:hover { color: var(--text-1); }
+.mads-json pre { margin-top: 10px; max-height: 360px; overflow: auto; padding: 12px 14px; border-radius: 10px; background: var(--canvas); border: 1px solid var(--line); font-family: var(--font-plex-mono), Menlo, monospace; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); }
+.mads-close { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; color: var(--text-2); cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+@media (hover: hover) { .mads-close:hover { background: rgb(var(--tint) / 0.08); color: var(--text-1); } }
+.mads-ob-side { display: grid; gap: 20px; min-width: 0; }
+.mads-ob-result { display: grid; gap: 16px; }
+.mads-ob-result .mads-h { margin: 0; }
+.mads-ob-result dl { margin-top: 0; }
+.mads-ob-result code { font-family: var(--font-plex-mono), Menlo, monospace; font-size: 0.92em; color: var(--accent); }
+.mads-ob-tasks, .mads-ob-yaml { display: grid; gap: 8px; padding-top: 14px; border-top: 1px solid var(--line); }
+.mads-ob-tasks h3, .mads-ob-yaml h3 { font-size: 14.5px; font-weight: 600; color: var(--text-1); }
+.mads-ob-tasks ul { display: grid; gap: 5px; padding-left: 18px; list-style: disc; font-size: 13.5px; color: var(--text-2); }
+.mads-ob-yaml__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.mads-ob-yaml pre { max-height: 280px; overflow: auto; padding: 12px 14px; border-radius: 10px; background: var(--canvas); border: 1px solid var(--line); font-family: var(--font-plex-mono), Menlo, monospace; font-size: 12.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); }
+.mads-ob-links { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; font-size: 13px; }
+.mads-ob-links a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.mads-card dd a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
+.mads-rules { margin-top: 14px; font-size: 13.5px; color: var(--text-2); }
+.mads-rules summary { padding: 4px 0; cursor: pointer; }
+.mads-rules ul { display: grid; gap: 4px; margin-top: 6px; }
+.mads-settings { max-width: 760px; gap: 14px; }
+.mads-settings .mads-h { margin-bottom: 0; }
+.mads-settings section > p { margin-top: 10px; font-size: 14px; color: var(--text-2); }
+.mads-settings label small { display: block; margin-top: 6px; font-size: 13px; color: var(--text-3); }
+.mads-settings .mads-note { margin-top: 14px; }
+.mads-settings__chat { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 18px; }
+.mads-settings__chat label { flex: 1 1 220px; }
+.mads-settings__chat .mcat-btn { min-height: 46px; }
+.mads-settings__save { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+.mads-settings__save .mads-note { margin: 0; padding-block: 9px; }
+
+/* ---------- Новый клиент и сообщения ---------- */
+.mads-split { display: grid; align-items: start; gap: 24px; }
+@media (min-width: 1000px) { .mads-split { grid-template-columns: 7fr 5fr; } .mads-split > :only-child { grid-column: 1 / -1; } }
+.mads .mcat-form { padding: 24px; border-radius: 16px; }
+.mads .mads-form-select > button { min-height: 46px; background: var(--field); font-size: 15px; font-weight: 400; }
+.mads-list { display: grid; border-radius: 16px; background: var(--panel); box-shadow: inset 0 0 0 1px var(--line); }
+.mads-list li { padding: 16px 20px; }
+.mads-list li + li { border-top: 1px solid var(--line); }
+.mads-list__top { display: flex; justify-content: space-between; gap: 14px; }
+.mads-list__top strong { min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
+.mads-list small { display: block; margin-top: 3px; font-size: 13px; color: var(--text-3); overflow-wrap: anywhere; }
+.mads-list pre { margin-top: 10px; font-family: inherit; font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); }
+
+.mads-denied { display: flex; min-height: 100%; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 40px 20px; text-align: center; font-size: 15px; }
+@media (max-width: 599px) { .mads .mcat-input { font-size: 16px; } }
+
+@media print {
+  /* Без этого консоль с её скрытой прокруткой печатает только первую страницу. */
+  html:has(.mads), body:has(.mads) { display: block; height: auto; min-height: 0; overflow: visible; background: #fff; }
+  .mads { height: auto; overflow: visible; background: #fff; color-scheme: light; }
+  .mads-header, .mads-side, .mads-title { display: none; }
+  .mads.mads:has(.mads-side--fixed) { padding-left: 0; }
+  .mads-main { max-width: none; padding: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .mads-spin, .mads-skeleton { animation: none; } }

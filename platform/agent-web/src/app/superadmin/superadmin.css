@@ -1,0 +1,74 @@
+/* Рабочие пространства (/superadmin/workspaces). Основа в catalog.css, ads.css, team.css, audit.css и tool.css. */
+@media (min-width: 1000px) { .mws-list { max-height: 60vh; padding: 1px; overflow-y: auto; scrollbar-width: thin; } }
+.mws-list > p { padding: 8px 2px; }
+.mws-modules { display: grid; }
+.mws-modules > li { display: grid; gap: 14px; min-width: 0; padding: 18px 0; border-top: 1px solid var(--line); }
+.mws-modules > li:first-child { padding-top: 0; border-top: 0; }
+.mws-modules > li:last-child { padding-bottom: 0; }
+.mws-module { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.mws-module > div { min-width: 0; }
+.mws-module h3 { overflow-wrap: anywhere; }
+.mws-module p { margin-top: 4px; max-width: 70ch; font-size: 13.5px; color: var(--text-2); overflow-wrap: anywhere; }
+.mws-module .magent-switch { margin-top: 2px; }
+.mws-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; font-size: 13px; color: var(--text-2); }
+.mws-tags code { font-family: var(--font-plex-mono), Menlo, monospace; font-size: 12.5px; overflow-wrap: anywhere; }
+.mws-tags button { padding: 6px 0; color: var(--accent); cursor: pointer; }
+.mws-tags button:hover { text-decoration: underline; }
+.maudit .mws-config { font-family: var(--font-plex-mono), Menlo, monospace; line-height: 1.55; }
+
+/* Единый профиль клиента (/superadmin/profile). */
+.mcp-head { display: grid; gap: 14px; }
+.mcp-inline-code { font-family: var(--font-plex-mono), Menlo, monospace; font-size: 0.92em; color: var(--text-1); }
+.mcp-sections { display: grid; gap: 24px; }
+.mcp-section { display: grid; gap: 14px; padding-top: 22px; border-top: 1px solid var(--line); min-width: 0; }
+.mcp-section-head { display: grid; gap: 4px; }
+.mcp-section-title { font-size: 15.5px; font-weight: 600; line-height: 1.3; color: var(--text-1); }
+.mcp-grid { display: grid; gap: 14px 16px; }
+@media (min-width: 720px) { .mcp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mcp-field { display: grid; gap: 6px; align-content: start; min-width: 0; }
+.mcp-field .mcat-label { margin-bottom: 0; }
+.mcp-field--bottom { align-self: end; }
+.mcp-switch-box { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 42px; padding: 0 14px; border-radius: 10px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); font-size: 13.5px; color: var(--text-1); }
+.mcp-products { display: grid; gap: 10px; }
+@media (min-width: 720px) { .mcp-products { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.mcp-product { display: flex; align-items: flex-start; gap: 12px; padding: 13px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; }
+@media (hover: hover) { .mcp-product:hover { border-color: var(--line-strong); } }
+.mcp-product[data-on="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.mcp-product input[type="checkbox"] { margin-top: 3px; width: 16px; height: 16px; flex-shrink: 0; accent-color: var(--accent); }
+.mcp-product strong { display: block; font-size: 14px; font-weight: 600; line-height: 1.3; }
+.mcp-product span { display: block; margin-top: 3px; font-size: 12.5px; color: var(--text-2); line-height: 1.45; }
+.mcp-checklist { display: grid; padding: 4px 16px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.mcp-check { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); }
+.mcp-check:first-child { border-top: 0; }
+.mcp-check label { font-size: 13.5px; line-height: 1.4; color: var(--text-1); }
+.mcp-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; padding-top: 20px; border-top: 1px solid var(--line); }
+.mcp-confirm { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--accent); border-radius: 12px; background: var(--accent-soft); font-size: 13.5px; line-height: 1.45; }
+.mcp-callout { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); }
+.mcp-callout > svg { flex-shrink: 0; margin-top: 2px; color: var(--accent); }
+.mcp-stats dd { font-size: 15px; font-weight: 600; letter-spacing: 0; }
+.mcp-invite-url { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mcp-invite-url input { flex: 1 1 240px; min-width: 0; font-family: var(--font-plex-mono), Menlo, monospace; font-size: 12.5px; }
+.mcp-export-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.mcp-code { max-height: 480px; overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); font-family: var(--font-plex-mono), Menlo, monospace; font-size: 12.5px; line-height: 1.55; white-space: pre; scrollbar-width: thin; }
+
+/* Блок статусов интеграций в профиле клиента. */
+.mcp-int-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
+.mcp-int-summary { font-size: 13px; color: var(--text-2); line-height: 1.4; }
+.mcp-int-summary strong { color: var(--text-1); font-weight: 600; }
+.mcp-integrations { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(285px, 1fr)); }
+.mcp-int-card { display: grid; gap: 8px; align-content: start; padding: 13px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); min-width: 0; }
+.mcp-int-card[data-state="connected"] { border-color: color-mix(in srgb, #22c55e 42%, var(--line)); }
+.mcp-int-card[data-state="partial"] { border-color: color-mix(in srgb, #f59e0b 45%, var(--line)); }
+.mcp-int-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.mcp-int-name { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mcp-int-name strong { font-size: 14px; font-weight: 600; line-height: 1.25; color: var(--text-1); white-space: normal; overflow-wrap: anywhere; }
+.mcp-int-badge { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.5; border: 1px solid var(--line); color: var(--text-2); background: var(--canvas); white-space: nowrap; }
+.mcp-int-badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: 0.7; }
+.mcp-int-badge[data-state="connected"] { color: #22c55e; border-color: color-mix(in srgb, #22c55e 40%, var(--line)); background: color-mix(in srgb, #22c55e 12%, transparent); }
+.mcp-int-badge[data-state="partial"] { color: #f59e0b; border-color: color-mix(in srgb, #f59e0b 40%, var(--line)); background: color-mix(in srgb, #f59e0b 12%, transparent); }
+.mcp-int-detail { font-size: 12.5px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; }
+.mcp-int-link { display: inline-flex; align-items: center; gap: 4px; width: fit-content; margin-top: 2px; font-size: 12.5px; font-weight: 500; color: var(--accent); text-decoration: none; }
+.mcp-int-link:hover { text-decoration: underline; }
+
+/* Прокрутка длинного левого меню на невысоких экранах, чтобы кнопка выхода оставалась видимой. */
+.mads-side nav { overflow-y: auto; scrollbar-width: thin; }
