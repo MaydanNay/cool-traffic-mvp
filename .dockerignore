@@ -10,6 +10,8 @@ __pycache__
 *.pyc
 .pytest_cache
 platform
+.next.*
+platform/agent-web/.next.*/
 docker-compose.stack.yml
 Caddyfile
 deploy-stack.sh
